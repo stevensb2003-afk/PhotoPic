@@ -1170,7 +1170,7 @@ public:
         if (SUCCEEDED(pEventParameters->GetGuidValue(WPD_EVENT_PARAMETER_EVENT_ID, &event_id)) &&
             IsEqualGUID(event_id, WPD_EVENT_OBJECT_ADDED)) {
             LPWSTR obj_id = nullptr;
-            if (SUCCEEDED(pEventParameters->GetStringValue(WPD_EVENT_PARAMETER_OBJECT_ID, &obj_id)) && obj_id) {
+            if (SUCCEEDED(pEventParameters->GetStringValue(WPD_OBJECT_ID, &obj_id)) && obj_id) {
                 std::lock_guard<std::mutex> lock(mu_);
                 added_ids_.push(std::wstring(obj_id));
                 CoTaskMemFree(obj_id);
