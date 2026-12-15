@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import Observation
 
@@ -14,6 +15,9 @@ package final class CloudUpdateService {
     package var bannerDismissedForBuild: Int? = nil
 
     private var periodicTask: Task<Void, Never>?
+    private var appActiveObserver: NSObjectProtocol?
+    private var lastCheckDate: Date = .distantPast
+    private let session: URLSession
 
     package init(
         identity: AppBuildIdentity = .current(),
@@ -23,6 +27,12 @@ package final class CloudUpdateService {
         self.identity = identity
         self.autoCheckEnabled = autoCheckEnabled
         self.autoDownloadEnabled = autoDownloadEnabled
+        let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 120
+        self.session = URLSession(configuration: config)
     }
 
     package func manifestURL() -> URL? {
@@ -33,13 +43,31 @@ package final class CloudUpdateService {
     package func startAutomaticLifecycle() {
         periodicTask?.cancel()
         periodicTask = nil
+        if let observer = appActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
+            appActiveObserver = nil
+        }
         guard autoCheckEnabled else { return }
+
+        // Re-check whenever the user brings PhotoPic back to the foreground (handles Mac wake from sleep).
+        appActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.autoCheckEnabled else { return }
+                if Date().timeIntervalSince(self.lastCheckDate) >= 300 {
+                    await self.checkForUpdates(userInitiated: false)
+                }
+            }
+        }
 
         periodicTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(3))
             while let self, !Task.isCancelled {
                 await self.checkForUpdates(userInitiated: false)
-                try? await Task.sleep(for: .seconds(1800))
+                try? await Task.sleep(for: .seconds(600))
             }
         }
     }
@@ -47,32 +75,46 @@ package final class CloudUpdateService {
     package func stopAutomaticLifecycle() {
         periodicTask?.cancel()
         periodicTask = nil
+        if let observer = appActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
+            appActiveObserver = nil
+        }
     }
 
     package func checkForUpdates(userInitiated: Bool = false) async {
+        let previousReady: (CloudReleaseManifest, URL)?
         switch state {
         case .checking, .downloading, .installing:
             return
-        case .readyToInstall where !userInitiated:
-            return
+        case .readyToInstall(let stagedManifest, let stagedURL):
+            if !userInitiated {
+                return
+            }
+            previousReady = (stagedManifest, stagedURL)
         default:
-            break
+            previousReady = nil
         }
         guard let url = manifestURL() else { return }
 
+        lastCheckDate = Date()
         state = .checking
         do {
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 20)
             request.setValue("PhotoPic/\(identity.shortVersion)", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await URLSession.shared.data(for: request)
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            let (data, response) = try await session.data(for: request)
             if let http = response as? HTTPURLResponse, http.statusCode == 404 {
                 state = .upToDate(version: identity.shortVersion)
                 return
             }
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                state = userInitiated
-                    ? .failed("El servidor de actualizaciones respondió HTTP \(http.statusCode).")
-                    : .upToDate(version: identity.shortVersion)
+                if let prev = previousReady {
+                    state = .readyToInstall(prev.0, stagedAppURL: prev.1)
+                } else {
+                    state = userInitiated
+                        ? .failed("El servidor de actualizaciones respondió HTTP \(http.statusCode).")
+                        : .upToDate(version: identity.shortVersion)
+                }
                 return
             }
 
@@ -82,19 +124,26 @@ package final class CloudUpdateService {
                 return
             }
 
-            if case .readyToInstall(let stagedManifest, _) = state, stagedManifest.buildNumber == manifest.buildNumber {
+            if let prev = previousReady,
+               prev.0.buildNumber == manifest.buildNumber,
+               FileManager.default.fileExists(atPath: prev.1.path) {
+                state = .readyToInstall(prev.0, stagedAppURL: prev.1)
                 return
             }
 
             bannerDismissedForBuild = nil
             state = .updateAvailable(manifest)
-            if autoDownloadEnabled && identity.isRunningFromAppBundle {
+            if (autoDownloadEnabled || userInitiated) && identity.isRunningFromAppBundle {
                 await downloadAndStageUpdate(manifest)
             }
         } catch {
-            state = userInitiated
-                ? .failed("No se pudo conectar con GitHub Releases: \(error.localizedDescription)")
-                : .idle
+            if let prev = previousReady {
+                state = .readyToInstall(prev.0, stagedAppURL: prev.1)
+            } else {
+                state = userInitiated
+                    ? .failed("No se pudo conectar con GitHub Releases: \(error.localizedDescription)")
+                    : .idle
+            }
         }
     }
 
@@ -109,9 +158,9 @@ package final class CloudUpdateService {
 
         state = .downloading(manifest, progress: 0.25)
         do {
-            var request = URLRequest(url: zipURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 180)
+            var request = URLRequest(url: zipURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 120)
             request.setValue("PhotoPic/\(identity.shortVersion)", forHTTPHeaderField: "User-Agent")
-            let (tempZipURL, response) = try await URLSession.shared.download(for: request)
+            let (tempZipURL, response) = try await session.download(for: request)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 try? FileManager.default.removeItem(at: tempZipURL)
                 state = .failed("Error descargando actualización (HTTP \(http.statusCode)).")
@@ -140,6 +189,10 @@ package final class CloudUpdateService {
             state = .failed("La auto-instalación requiere ejecutar PhotoPic desde el paquete .app.")
             return
         }
+        guard FileManager.default.fileExists(atPath: stagedAppURL.path) else {
+            state = .updateAvailable(manifest)
+            return
+        }
 
         state = .installing(version: manifest.version)
         do {
@@ -148,7 +201,21 @@ package final class CloudUpdateService {
                 targetAppURL: identity.bundleURL,
                 pid: ProcessInfo.processInfo.processIdentifier
             )
+
+            // CRITICAL: AppKit silently ignores NSApp.terminate(nil) whenever any modal sheet
+            // (like SettingsContainerSheet) is attached to a window. Dismiss all sheets & windows first
+            // and arm a guaranteed Darwin.exit(0) fallback so the swap script never stalls.
+            for window in NSApplication.shared.windows {
+                for sheet in window.sheets {
+                    window.endSheet(sheet)
+                    sheet.orderOut(nil)
+                }
+                window.orderOut(nil)
+            }
             NSApplication.shared.terminate(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                Darwin.exit(0)
+            }
         } catch {
             state = .failed("No se pudo iniciar el instalador automático: \(error.localizedDescription)")
         }
@@ -216,7 +283,23 @@ package final class CloudUpdateService {
         PID="$1"
         STAGED="$2"
         TARGET="$3"
-        while kill -0 "$PID" 2>/dev/null; do sleep 0.25; done
+        LOG="/tmp/photopic_ota_last.log"
+        exec >"$LOG" 2>&1
+        echo "[PhotoPic OTA] Waiting for PID $PID to exit..."
+        TRIES=0
+        while kill -0 "$PID" 2>/dev/null; do
+          sleep 0.25
+          TRIES=$((TRIES + 1))
+          if [ "$TRIES" -eq 24 ]; then
+            echo "[PhotoPic OTA] PID $PID still alive after 6s, sending SIGTERM..."
+            kill -TERM "$PID" 2>/dev/null || true
+          elif [ "$TRIES" -ge 40 ]; then
+            echo "[PhotoPic OTA] PID $PID still alive after 10s, sending SIGKILL..."
+            kill -KILL "$PID" 2>/dev/null || true
+            break
+          fi
+        done
+        sleep 0.2
         PARENT=$(dirname "$TARGET")
         if [ -w "$PARENT" ] && ([ ! -e "$TARGET" ] || [ -w "$TARGET" ]); then
           rm -rf "${TARGET}.backup"
@@ -233,6 +316,7 @@ package final class CloudUpdateService {
           osascript -e "do shell script '$ESCAPED' with administrator privileges" || exit 1
           rm -rf "$(dirname "$STAGED")"
         fi
+        echo "[PhotoPic OTA] Relaunching $TARGET..."
         open -n "$TARGET"
         rm -f "$0"
         """

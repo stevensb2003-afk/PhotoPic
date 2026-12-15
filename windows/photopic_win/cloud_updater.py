@@ -105,17 +105,26 @@ class CloudAutoUpdaterWin:
         self._busy = False
         self._staged_dir: Path | None = None
         self._staged_build: int = 0
+        self.last_event: CloudUpdateEventWin | None = None
+        self._last_check_epoch: float = 0.0
         self._lock = threading.Lock()
 
     def manifest_url(self) -> str:
         stamp = int(time.time())
         return f"https://github.com/{self.identity.repository}/releases/latest/download/latest.json?t={stamp}"
 
+    def check_if_stale(self, min_interval_seconds: float = 300.0) -> None:
+        if not self.auto_check:
+            return
+        if time.time() - self._last_check_epoch >= min_interval_seconds:
+            self.check_async(user_initiated=False)
+
     def check_async(self, user_initiated: bool = False) -> None:
         with self._lock:
             if self._busy:
                 return
             self._busy = True
+            self._last_check_epoch = time.time()
         thread = threading.Thread(
             target=self._run_check_worker,
             args=(user_initiated,),
@@ -124,6 +133,7 @@ class CloudAutoUpdaterWin:
         thread.start()
 
     def _emit(self, event: CloudUpdateEventWin) -> None:
+        self.last_event = event
         if self.on_event is not None:
             self.on_event(event)
 
@@ -186,19 +196,45 @@ class CloudAutoUpdaterWin:
         target_exe = Path(sys.executable).resolve()
         target_dir = target_exe.parent
         ps_path = Path(tempfile.gettempdir()) / f"photopic_win_ota_{os.getpid()}.ps1"
+        log_path = Path(tempfile.gettempdir()) / "photopic_win_ota_last.log"
         script = f"""
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
+Start-Transcript -Path "{log_path}" -Force | Out-Null
 $TargetPid = {os.getpid()}
-while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 300 }}
+$waited = 0
+while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {{
+    Start-Sleep -Milliseconds 250
+    $waited += 1
+    if ($waited -ge 28) {{
+        Stop-Process -Id $TargetPid -Force -ErrorAction SilentlyContinue
+        break
+    }}
+}}
 Get-Process -Name "photopic_wpd_helper" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 300
-Copy-Item -Path "{self._staged_dir}\\*" -Destination "{target_dir}" -Recurse -Force
-Start-Process -FilePath "{target_exe}"
-Remove-Item -Path "{self._staged_dir.parent}" -Recurse -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 350
+$copied = $false
+for ($attempt = 1; $attempt -le 8; $attempt++) {{
+    try {{
+        Copy-Item -Path "{self._staged_dir}\\*" -Destination "{target_dir}" -Recurse -Force -ErrorAction Stop
+        $copied = $true
+        break
+    }} catch {{
+        Start-Sleep -Milliseconds 500
+    }}
+}}
+if ($copied) {{
+    Start-Process -FilePath "{target_exe}"
+    Remove-Item -Path "{self._staged_dir.parent}" -Recurse -Force -ErrorAction SilentlyContinue
+}}
+Stop-Transcript | Out-Null
 Remove-Item -Path $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 """
         ps_path.write_text(script.strip(), encoding="utf-8")
-        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        flags = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "DETACHED_PROCESS", 0)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        )
         subprocess.Popen(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(ps_path)],
             creationflags=flags,

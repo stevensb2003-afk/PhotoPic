@@ -186,10 +186,15 @@ class HardwareSettingsDialog(QDialog):
         if updater is not None:
             from .ui_cloud_update import CloudUpdateSettingsSection
 
+            def _trigger_install() -> None:
+                self.accept()
+                if on_install_update is not None:
+                    on_install_update()
+
             self._update_card = CloudUpdateSettingsSection(
                 updater,
                 auto_check_enabled=prefs.auto_check_updates,
-                on_install_now=lambda: (on_install_update() if on_install_update else None),
+                on_install_now=_trigger_install,
             )
             lay.addWidget(self._update_card)
 

@@ -202,7 +202,13 @@ package struct CloudUpdateSettingsCard: View {
             ProgressView().controlSize(.small)
         case .readyToInstall:
             Button("Instalar y Reiniciar") {
-                updater.installReadyUpdateAndRelaunch()
+                appState.isPresentingSettings = false
+                if appState.activeSessionViewModel != nil {
+                    appState.closeActiveSession()
+                }
+                DispatchQueue.main.async {
+                    updater.installReadyUpdateAndRelaunch()
+                }
             }
             .buttonStyle(StudioButtonStyle(.approveEmerald, compact: true))
         case .updateAvailable(let manifest):

@@ -106,10 +106,16 @@ class CloudUpdateSettingsSection(QFrame):
         row.addWidget(self._apply_btn)
         lay.addLayout(row)
 
+        if updater.last_event is not None:
+            self.apply_event(updater.last_event)
+
     @property
     def auto_check_checked(self) -> bool:
         return self._chk_auto.isChecked()
 
     def apply_event(self, event: CloudUpdateEventWin) -> None:
         self._status.setText(event.message)
+        busy = event.kind in ("checking", "downloading")
+        self._check_btn.setEnabled(not busy)
+        self._check_btn.setText("Buscando..." if event.kind == "checking" else ("Descargando..." if event.kind == "downloading" else "Buscar actualizaciones"))
         self._apply_btn.setVisible(event.kind == "ready")

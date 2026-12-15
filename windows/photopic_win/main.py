@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sys
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -118,11 +119,16 @@ class PhotoPicMainWindow(QMainWindow):
         self.tether_service.start()
 
         self._ota_timer = QTimer(self)
-        self._ota_timer.setInterval(1_800_000)
+        self._ota_timer.setInterval(600_000)
         self._ota_timer.timeout.connect(self._periodic_cloud_check)
         if self._perf_prefs.auto_check_updates:
             QTimer.singleShot(3000, self._periodic_cloud_check)
             self._ota_timer.start()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._cloud_updater.check_if_stale(300.0)
 
     def set_root_folder(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -169,6 +175,12 @@ class PhotoPicMainWindow(QMainWindow):
             self._active_hw_dialog.forward_update_event(event)
 
     def _install_ready_cloud_update(self) -> None:
+        if self._active_hw_dialog is not None:
+            try:
+                self._active_hw_dialog.close()
+            except Exception:
+                pass
+            self._active_hw_dialog = None
         if self._workspace is not None and self._stack.currentWidget() == self._workspace:
             ans = QMessageBox.question(
                 self,
@@ -181,6 +193,7 @@ class PhotoPicMainWindow(QMainWindow):
         if self._cloud_updater.install_staged_and_restart():
             self.tether_service.stop()
             QApplication.quit()
+            QTimer.singleShot(700, lambda: os._exit(0))
 
     def open_session(self, session: PhotoSession, run_vision_ai: bool = False) -> None:
         if self._workspace is not None:

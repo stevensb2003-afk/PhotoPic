@@ -9,7 +9,13 @@ import zipfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from photopic_win.cloud_updater import load_local_build_identity, stage_windows_archive, verify_sha256_file
+from photopic_win.cloud_updater import (
+    CloudAutoUpdaterWin,
+    CloudUpdateEventWin,
+    load_local_build_identity,
+    stage_windows_archive,
+    verify_sha256_file,
+)
 from photopic_win.hardware_auditor import HardwareCapabilityAuditor, WindowsConfigStore
 
 
@@ -42,6 +48,19 @@ class TestWindowsCloudUpdater(unittest.TestCase):
             cfg.write_text('{"root_folder":"","performance":{"tier":"balancedAI"}}', encoding="utf-8")
             _, prefs = WindowsConfigStore(config_path=cfg).load(HardwareCapabilityAuditor.audit_host())
             self.assertTrue(prefs.auto_check_updates)
+
+    def test_updater_records_last_event_and_respects_stale_interval(self) -> None:
+        seen: list[CloudUpdateEventWin] = []
+        updater = CloudAutoUpdaterWin(on_event=seen.append, auto_check=True)
+        ev = CloudUpdateEventWin("ready", "Lista v2.6.99", "2.6.99", 99)
+        updater._emit(ev)
+        self.assertEqual(updater.last_event, ev)
+        self.assertEqual(seen, [ev])
+
+        # Stale guard should skip check when recently checked
+        updater._last_check_epoch = 10**12
+        updater.check_if_stale(min_interval_seconds=300.0)
+        self.assertFalse(updater._busy)
 
 
 if __name__ == "__main__":

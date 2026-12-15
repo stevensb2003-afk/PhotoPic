@@ -42,10 +42,12 @@ package final class AppState {
             activeSessionViewModel?.applyPerformancePreferences(performancePrefs)
             cloudUpdater.autoCheckEnabled = performancePrefs.autoCheckForUpdates
             cloudUpdater.autoDownloadEnabled = performancePrefs.autoDownloadUpdates
-            if performancePrefs.autoCheckForUpdates {
-                cloudUpdater.startAutomaticLifecycle()
-            } else {
-                cloudUpdater.stopAutomaticLifecycle()
+            if oldValue.autoCheckForUpdates != performancePrefs.autoCheckForUpdates {
+                if performancePrefs.autoCheckForUpdates {
+                    cloudUpdater.startAutomaticLifecycle()
+                } else {
+                    cloudUpdater.stopAutomaticLifecycle()
+                }
             }
         }
     }
