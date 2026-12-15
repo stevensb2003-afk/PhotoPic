@@ -38,11 +38,21 @@ from .ui_home_dialogs import (
 
 
 class HomeDashboardWidget(QWidget):
-    def __init__(self, on_open_session, on_change_root, on_open_hardware_settings=None, parent=None) -> None:
+    def __init__(
+        self,
+        on_open_session,
+        on_change_root,
+        on_open_hardware_settings=None,
+        on_reconnect_usb=None,
+        get_usb_logs=None,
+        parent=None,
+    ) -> None:
         super().__init__(parent)
         self.on_open_session = on_open_session
         self.on_change_root = on_change_root
         self.on_open_hardware_settings = on_open_hardware_settings
+        self.on_reconnect_usb = on_reconnect_usb
+        self.get_usb_logs = get_usb_logs
         self.root_dir: Path | None = None
         self._all_sessions: list[PhotoSession] = []
         self._groups: list[str] = []
@@ -347,7 +357,13 @@ class HomeDashboardWidget(QWidget):
 
     def _open_connection_validator(self) -> None:
         from .ui_connection_guide import ConnectionValidatorDialog
-        ConnectionValidatorDialog(self._last_device_status_text, parent=self).exec()
+        logs = self.get_usb_logs() if callable(self.get_usb_logs) else []
+        ConnectionValidatorDialog(
+            self._last_device_status_text,
+            on_reconnect=self.on_reconnect_usb,
+            diagnostic_logs=logs,
+            parent=self,
+        ).exec()
 
     def _create_new_group(self) -> None:
         if self.root_dir is None:

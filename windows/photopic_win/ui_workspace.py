@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .design_system import AppSpacing
+from .design_system import AppColors, AppSpacing
 from .folder_importer import FolderImportTransferMode, SessionFolderImporter
 from .hardware_auditor import PerformancePreferences
 from .models import DeviceCategory, KnownDevice, PhotoItem, PhotoSession, PhotoVisionTags
@@ -82,11 +82,14 @@ class SessionWorkspaceWidget(QWidget):
             timer_widget=self._timer_bar,
             on_import_folder=self._import_folder_into_session,
             on_detect_faces=self.run_manual_vision_analysis_batch,
+            on_open_usb_validator=self._open_usb_validator,
         )
         self._tab_cull_btn = refs["tab_cull"]
         self._tab_sel_btn = refs["tab_sel"]
         self._tab_arch_btn = refs["tab_arch"]
         self._editing_badge = refs["edit_badge"]
+        self._device_pill = refs["device_pill"]
+        self._last_device_status_text = "Esperando cámara USB / WPD..."
         root.addWidget(top)
 
         self._stack = QStackedWidget()
@@ -247,7 +250,7 @@ class SessionWorkspaceWidget(QWidget):
             if item.paired_compressed_path is not None:
                 self.renderer.evict_cache(item.paired_compressed_path)
             self.zoom_one_to_one = False
-            self._refresh_counters_and_stage()
+            self._refresh_counters_and_stage(force_bucket_refresh=True)
         except Exception:
             pass
 
@@ -334,14 +337,14 @@ class SessionWorkspaceWidget(QWidget):
         self.undo_stack = [r for r in self.undo_stack if r.item.id not in removed_ids]
         self.reload_from_disk()
 
-    def _refresh_counters_and_stage(self) -> None:
+    def _refresh_counters_and_stage(self, force_bucket_refresh: bool = False) -> None:
         self.session.counts = SessionFileManager.read_disk_counts(self.session)
         self._tab_cull_btn.setText(f"Filtrar ({self.session.counts.pending})")
         self._tab_sel_btn.setText(f"Seleccionadas ({self.session.counts.for_editing})")
         self._tab_arch_btn.setText(f"Archivadas ({self.session.counts.archived})")
         self._editing_badge.setText(f"Seleccionadas: {self.session.counts.for_editing}")
-        self._selected_tab.set_items(self.for_editing_items)
-        self._archived_tab.set_items(self.archived_items)
+        self._selected_tab.set_items(self.for_editing_items, force_refresh=force_bucket_refresh)
+        self._archived_tab.set_items(self.archived_items, force_refresh=force_bucket_refresh)
 
         if not (0 <= self.current_index < len(self.pending_items)):
             self._stage_label.setPixmap(QPixmap())
@@ -428,14 +431,36 @@ class SessionWorkspaceWidget(QWidget):
             profile = KnownDevice(fingerprint=f"watch:{folder}", display_name=Path(folder).name, alias=Path(folder).name, category=DeviceCategory.DSLR_MIRRORLESS)
             self.tether_service.attach_watch_folder(Path(folder), profile)
 
+    def update_live_device_text(self, text: str, live: bool) -> None:
+        self._last_device_status_text = text
+        color = AppColors.APPROVE_GREEN if live else AppColors.TEXT_SECONDARY
+        border = "rgba(34, 197, 94, 0.45)" if live else AppColors.BORDER_SUBTLE
+        self._device_pill.setText(f"● {text}")
+        self._device_pill.setStyleSheet(
+            f"background: {AppColors.ELEVATED_SURFACE}; border: 1px solid {border}; "
+            f"color: {color}; border-radius: 12px; padding: 4px 10px; font-size: 11px; font-weight: 600;"
+        )
+
+    def _open_usb_validator(self) -> None:
+        from .ui_connection_guide import ConnectionValidatorDialog
+        ConnectionValidatorDialog(
+            self._last_device_status_text,
+            on_reconnect=self.tether_service.request_reconnect,
+            diagnostic_logs=list(getattr(self.tether_service, "diagnostic_logs", [])),
+            parent=self,
+        ).exec()
+
     def _open_help(self) -> None:
         from .ui_help_dialog import HelpCenterDialog
         HelpCenterDialog(parent=self).exec()
 
     def _set_capture_destination(self, keep_on_sd: bool) -> None:
-        self.tether_service.keep_originals_on_device = keep_on_sd
-        for prof in self.tether_service.known_devices.values():
-            prof.keep_originals_on_device = keep_on_sd
+        if hasattr(self.tether_service, "set_keep_originals"):
+            self.tether_service.set_keep_originals(keep_on_sd)
+        else:
+            self.tether_service.keep_originals_on_device = keep_on_sd
+            for prof in self.tether_service.known_devices.values():
+                prof.keep_originals_on_device = keep_on_sd
 
     def _switch_tab(self, idx: int) -> None:
         # Keep Live View running continuously while switching between Filtrar, Seleccionadas & Archivadas.

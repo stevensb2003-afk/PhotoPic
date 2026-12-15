@@ -65,7 +65,7 @@ jobs:
             dist/PhotoPic-macOS-arm64.zip
 
   windows:
-    name: Windows (x64 EXE + Core Tests)
+    name: Windows (x64 Installer EXE + Native WPD + Core Tests)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,20 +80,25 @@ jobs:
         run: |
           python -m unittest discover -s windows/tests -v
 
-      - name: Build Standalone PhotoPic.exe
+      - name: Build Standalone PhotoPic.exe, Native WPD Helper & Setup Installer
         shell: pwsh
         run: |
           ./windows/scripts/build_windows_exe.ps1
+          if (-not (Test-Path "$env:GITHUB_WORKSPACE/dist/PhotoPic-Windows-Setup.exe")) {
+            throw "Expected dist/PhotoPic-Windows-Setup.exe to be created by Inno Setup."
+          }
           Compress-Archive -Path "$env:GITHUB_WORKSPACE/dist/PhotoPic-Windows/*" -DestinationPath "$env:GITHUB_WORKSPACE/dist/PhotoPic-Windows-x64.zip" -Force
 
-      - name: Upload Windows Portable Artifact
+      - name: Upload Windows Installer & OTA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PhotoPic-Windows-x64
-          path: dist/PhotoPic-Windows-x64.zip
+          path: |
+            dist/PhotoPic-Windows-Setup.exe
+            dist/PhotoPic-Windows-x64.zip
 
   publish_release:
-    name: Cloud Release (OTA Appcast & Binaries)
+    name: Cloud Release (Direct Installers & OTA Appcast)
     needs: [macos, windows]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -119,7 +124,6 @@ jobs:
           BUILD_NUM=$(git rev-list --count HEAD)
           COMMIT_SHA=$(git rev-parse --short HEAD)
           TAG="v${BASE_VER}.${BUILD_NUM}"
-          NOTES=$(git log -1 --pretty=%s)
 
           python3 - <<PY
           import datetime, hashlib, json, os, pathlib, subprocess
@@ -127,6 +131,7 @@ jobs:
           assets = pathlib.Path("release_assets")
           repo = os.environ["REPO"]
           tag = "${TAG}"
+          commit_sha = "${COMMIT_SHA}"
           notes = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], text=True).strip()
 
           def file_info(filename: str):
@@ -139,32 +144,55 @@ jobs:
 
           mac_sha, mac_size = file_info("PhotoPic-macOS-arm64.zip")
           win_sha, win_size = file_info("PhotoPic-Windows-x64.zip")
+          win_setup_url = f"https://github.com/{repo}/releases/download/{tag}/PhotoPic-Windows-Setup.exe"
+          mac_dmg_url = f"https://github.com/{repo}/releases/download/{tag}/PhotoPic-Installer.dmg"
+
           manifest = {
               "version": "${BASE_VER}.${BUILD_NUM}",
               "buildNumber": int("${BUILD_NUM}"),
-              "commitSHA": "${COMMIT_SHA}",
+              "commitSHA": commit_sha,
               "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "releaseNotes": notes,
               "macosZipURL": f"https://github.com/{repo}/releases/download/{tag}/PhotoPic-macOS-arm64.zip",
               "macosSha256": mac_sha,
               "macosSizeBytes": mac_size,
-              "macosDmgURL": f"https://github.com/{repo}/releases/download/{tag}/PhotoPic-Installer.dmg",
+              "macosDmgURL": mac_dmg_url,
+              "windowsInstallerURL": win_setup_url,
               "windowsZipURL": f"https://github.com/{repo}/releases/download/{tag}/PhotoPic-Windows-x64.zip",
               "windowsSha256": win_sha,
               "windowsSizeBytes": win_size,
           }
           (assets / "latest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+          release_md = f"""## Descarga rápida (instaladores directos en 1 clic)
+
+          | Sistema operativo | Descarga directa | Cómo instalar |
+          | :--- | :--- | :--- |
+          | **Windows 10 / 11 (64-bit)** | [**Descargar PhotoPic-Windows-Setup.exe**]({win_setup_url}) | Doble clic al `.exe` → **Siguiente** → **Instalar** |
+          | **macOS (Apple Silicon)** | [**Descargar PhotoPic-Installer.dmg**]({mac_dmg_url}) | Abrí el `.dmg` y arrastrá **PhotoPic** a **Aplicaciones** |
+
+          ### Cambios en `{tag}`
+          - {notes} *(commit `{commit_sha}`)*
+
+          ---
+          <sub>Los archivos `.zip` y `latest.json` en la lista de abajo son usados internamente por el actualizador automático integrado en PhotoPic. Para instalar por primera vez usá los enlaces directos de arriba.</sub>
+          """
+          pathlib.Path("release_notes.md").write_text(
+              "\n".join(line.lstrip() if line.startswith("          ") else line for line in release_md.splitlines()) + "\n",
+              encoding="utf-8",
+          )
           print(json.dumps(manifest, indent=2))
           PY
 
           gh release delete "$TAG" -y 2>/dev/null || true
           gh release create "$TAG" \
-            release_assets/latest.json \
-            release_assets/PhotoPic-macOS-arm64.zip \
+            release_assets/PhotoPic-Windows-Setup.exe \
             release_assets/PhotoPic-Installer.dmg \
+            release_assets/PhotoPic-macOS-arm64.zip \
             release_assets/PhotoPic-Windows-x64.zip \
+            release_assets/latest.json \
             --title "PhotoPic $TAG" \
-            --notes "$NOTES (commit $COMMIT_SHA)" \
+            --notes-file release_notes.md \
             --latest
 
           # Keep the latest 10 automated cloud releases to avoid cluttering GitHub Releases

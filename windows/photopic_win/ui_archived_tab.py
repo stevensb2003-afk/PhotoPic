@@ -36,10 +36,13 @@ class ArchivedTabWidget(QWidget):
         self.on_rotate_item = on_rotate_item
         self._renderer = renderer
         self._items: list[PhotoItem] = []
+        self._rendered_item_id: str | None = None
 
         lay = QVBoxLayout(self)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self._list = QListWidget()
+        self._list.setMouseTracking(True)
+        self._list.setUniformItemSizes(True)
         self._list.currentRowChanged.connect(self._render_archived_preview)
         self._preview = SwipeablePhotoStage()
         self._preview.setText("Seleccioná una foto archivada (Ctrl + rueda para zoom)")
@@ -82,26 +85,40 @@ class ArchivedTabWidget(QWidget):
         if item is not None and self.on_rotate_item is not None:
             self.on_rotate_item(item)
 
-    def set_items(self, items: list[PhotoItem]) -> None:
-        self._items = items
-        self._list.clear()
-        for item in items:
-            QListWidgetItem(f"{item.filename} ({item.format_extension})", self._list)
-        if items:
-            self._list.setCurrentRow(0)
-        has_items = bool(items)
+    def set_items(self, items: list[PhotoItem], force_refresh: bool = False) -> None:
+        prev_id = self.current_item().id if self.current_item() is not None else None
+        self._items = list(items)
+        self._list.blockSignals(True)
+        try:
+            self._list.clear()
+            selected_row = 0
+            for idx, item in enumerate(self._items):
+                QListWidgetItem(f"{item.filename} ({item.format_extension})", self._list)
+                if prev_id and item.id == prev_id:
+                    selected_row = idx
+            if self._items:
+                self._list.setCurrentRow(selected_row)
+        finally:
+            self._list.blockSignals(False)
+
+        has_items = bool(self._items)
         self._empty_btn.setEnabled(has_items)
         self._rotate_btn.setEnabled(has_items)
         self._delete_btn.setEnabled(has_items)
         self._recover_btn.setEnabled(has_items)
-        self._render_archived_preview(self._list.currentRow())
+        current = self.current_item()
+        if force_refresh or (current.id if current else None) != self._rendered_item_id:
+            self._render_archived_preview(self._list.currentRow())
 
     def _render_archived_preview(self, row: int) -> None:
         self._preview.reset_zoom()
         if not (0 <= row < len(self._items)) or self._renderer is None:
+            self._rendered_item_id = None
             self._preview.setPixmap(QPixmap())
             return
-        payload = self._renderer.render_image(self._items[row], max_dimension=1600, full_sensor=False)
+        target = self._items[row]
+        self._rendered_item_id = target.id
+        payload = self._renderer.render_image(target, max_dimension=1600, full_sensor=False)
         if payload:
             qimg = QImage(payload.rgb_bytes, payload.width, payload.height, payload.width * 3, QImage.Format.Format_RGB888)
             self._preview.setPixmap(QPixmap.fromImage(qimg))

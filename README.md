@@ -18,6 +18,17 @@
 
 ---
 
+## Descarga Directa (1 clic)
+
+| Plataforma | Instalador | Cómo instalar |
+| :--- | :--- | :--- |
+| **Windows 10 / 11 (64-bit)** | [**Descargar PhotoPic-Windows-Setup.exe**](https://github.com/stevensb2003-afk/PhotoPic/releases/latest/download/PhotoPic-Windows-Setup.exe) | Doble clic al `.exe` → **Siguiente** → **Instalar** |
+| **macOS (Apple Silicon)** | [**Descargar PhotoPic-Installer.dmg**](https://github.com/stevensb2003-afk/PhotoPic/releases/latest/download/PhotoPic-Installer.dmg) | Abrí el `.dmg` y arrastrá **PhotoPic** a **Aplicaciones** |
+
+*(También podés ver todas las versiones en [GitHub Releases](../../releases/latest). Una vez instalada, la app se actualiza sola automáticamente.)*
+
+---
+
 ## ¿Qué es PhotoPic?
 
 **PhotoPic** convierte tu Mac o PC con Windows en una estación de tethering y clasificación ultrarrápida (*"Tinder de fotos"*). Mientras el fotógrafo dispara con una cámara dedicada (**Canon EOS, Sony Alpha, Nikon Z, Fujifilm...**) o con un **smartphone por cable USB / Thunderbolt 4**, las fotos entran en tiempo real, la IA offline etiqueta automáticamente cuántas personas hay, sus poses y si tienen los ojos abiertos/cerrados, y vos decidís foto a foto moviendo los archivos físicos en disco (`RAW/` → `Para_Edicion/` o `Archivadas/`).
@@ -133,7 +144,7 @@ Dentro de la pestaña **`Seleccionadas`** podés inspeccionar todo lo aprobado e
 ## Instalación y Compilación
 
 ### macOS (`14.0+ Sonoma / Sequoia`)
-1. Descargá `PhotoPic-Installer.dmg` desde [Releases](../../releases) y arrastrá **PhotoPic.app** a `/Applications`.
+1. Descargá el instalador directo [**PhotoPic-Installer.dmg**](https://github.com/stevensb2003-afk/PhotoPic/releases/latest/download/PhotoPic-Installer.dmg) (o desde [Releases](../../releases/latest)) y arrastrá **PhotoPic.app** a `/Applications`.
 2. Para compilar desde código fuente y correr todas las pruebas:
    ```bash
    swift run PhotoPicVerify
@@ -142,7 +153,7 @@ Dentro de la pestaña **`Seleccionadas`** podés inspeccionar todo lo aprobado e
    *(Genera `dist/PhotoPic.app`, `dist/PhotoPic-Installer.dmg` y actualiza `PhotoPic.xcodeproj`.)*
 
 ### Windows (`10 / 11 x64`)
-1. Descargá `PhotoPic-Windows-x64.zip` desde [Releases](../../releases), extraelo y ejecutá **`PhotoPic.exe`**.
+1. Descargá el instalador directo [**PhotoPic-Windows-Setup.exe**](https://github.com/stevensb2003-afk/PhotoPic/releases/latest/download/PhotoPic-Windows-Setup.exe) (o desde [Releases](../../releases/latest)) y hacé doble clic para instalar (crea acceso directo en el Escritorio y Menú Inicio, sin descomprimir `.zip`).
 2. O ejecutá / compilá desde fuente:
    ```powershell
    cd windows

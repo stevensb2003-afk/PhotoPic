@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)][ValidateSet("list","scan","copy")][string]$Action,
     [string]$DeviceName = "",
     [string]$ItemPath = "",
@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "SilentlyContinue"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $shell = New-Object -ComObject Shell.Application
 $thisPC = $shell.Namespace(17)
 
@@ -16,15 +17,32 @@ function Get-DeviceFolder([string]$TargetName) {
     return $null
 }
 
+function Find-ChildItem($Folder, [string]$ChildName) {
+    if (-not $Folder) { return $null }
+    foreach ($it in $Folder.Items()) {
+        if ($it.Name -eq $ChildName) { return $it }
+    }
+    return $Folder.ParseName($ChildName)
+}
+
 if ($Action -eq "list") {
     $devices = @()
     foreach ($item in $thisPC.Items()) {
-        # Portable MTP/PTP devices are non-filesystem items under This PC
-        if (-not $item.IsFileSystem -and $item.Type -match "Portable|Phone|Camera|Dispositivo|MTP|PTP") {
-            $devices += @{ Name = $item.Name; Type = $item.Type }
+        if (-not $item.IsFileSystem) {
+            $path = [string]$item.Path
+            $type = [string]$item.Type
+            $isWpdPath = ($path -match "\\\\\?\\(usb|wpdbusenumroot|swd)" -or $path -match "wpdbusenumroot")
+            $isMediaType = ($type -match "Portable|Port[aá]til|Phone|Tel[eé]fono|Camera|C[aá]mara|Dispositivo|Imaging|Imagen|MTP|PTP|WPD")
+            if ($isWpdPath -or $isMediaType) {
+                $devices += @{ Name = [string]$item.Name; Type = $type; Path = $path }
+            }
         }
     }
-    $devices | ConvertTo-Json -Compress
+    if ($devices.Count -eq 0) {
+        "[]"
+    } else {
+        ConvertTo-Json -InputObject @($devices) -Compress
+    }
     exit 0
 }
 
@@ -33,24 +51,32 @@ if ($Action -eq "scan") {
     if (-not $devFolder) { "[]"; exit 0 }
     $results = @()
     $stack = New-Object System.Collections.Stack
-    $stack.Push(@{ Folder = $devFolder; Prefix = "" })
+    $stack.Push(@{ Folder = $devFolder; Prefix = ""; Depth = 0 })
     while ($stack.Count -gt 0) {
         $curr = $stack.Pop()
+        if ($curr.Depth -gt 6) { continue }
         $isRootLevel = [string]::IsNullOrEmpty($curr.Prefix)
         foreach ($child in $curr.Folder.Items()) {
-            $name = $child.Name
+            $name = [string]$child.Name
             $rel = if ($curr.Prefix) { "$($curr.Prefix)/$name" } else { $name }
             if ($child.IsFolder) {
-                if ($name -match "^\.|^thumbnails$") { continue }
-                if ($isRootLevel -or $name -match "DCIM|Camera|Pictures|Expert|RAW|10\d|Storage|Almacenamiento|Phone|Tel|Card|Slot" -or $curr.Prefix -match "DCIM") {
-                    $stack.Push(@{ Folder = $child.GetFolder; Prefix = $rel })
+                if ($name -match "^\.|^thumbnails$|^thumbdata") { continue }
+                if ($isRootLevel -or $name -match "DCIM|Camera|C[aá]mara|Pictures|Photo|Expert|RAW|\d{3}|Storage|Almacenamiento|Internal|Interno|Phone|Tel|Card|Tarjeta|Slot|SD|CF" -or $curr.Prefix -match "DCIM") {
+                    $subFolder = $child.GetFolder
+                    if ($subFolder) {
+                        $stack.Push(@{ Folder = $subFolder; Prefix = $rel; Depth = ($curr.Depth + 1) })
+                    }
                 }
             } else {
-                $results += @{ Name = $name; Size = $child.Size; SubPath = $rel }
+                $results += @{ Name = $name; Size = [int64]$child.Size; SubPath = $rel }
             }
         }
     }
-    $results | ConvertTo-Json -Compress
+    if ($results.Count -eq 0) {
+        "[]"
+    } else {
+        ConvertTo-Json -InputObject @($results) -Compress
+    }
     exit 0
 }
 
@@ -60,13 +86,24 @@ if ($Action -eq "copy") {
     $parts = $ItemPath.Split("/")
     $curr = $devFolder
     for ($i = 0; $i -lt $parts.Length - 1; $i++) {
-        $nextItem = $curr.ParseName($parts[$i])
-        if ($nextItem) { $curr = $nextItem.GetFolder }
+        $nextItem = Find-ChildItem $curr $parts[$i]
+        if (-not $nextItem) { exit 2 }
+        $curr = $nextItem.GetFolder
+        if (-not $curr) { exit 2 }
     }
-    $targetItem = $curr.ParseName($parts[-1])
+    $targetName = $parts[-1]
+    $targetItem = Find-ChildItem $curr $targetName
     $destNS = $shell.Namespace($DestDir)
     if ($targetItem -and $destNS) {
-        # 16 = Yes to all, 4 = Hide progress dialog
-        $destNS.CopyHere($targetItem, 20)
+        # 16 = Yes to all, 4 = Hide progress dialog, 1024 = No error UI
+        $destNS.CopyHere($targetItem, 1044)
+        $expected = Join-Path $DestDir $targetName
+        for ($wait = 0; $wait -lt 30; $wait++) {
+            if ((Test-Path $expected) -and ((Get-Item $expected).Length -gt 0)) {
+                exit 0
+            }
+            Start-Sleep -Milliseconds 150
+        }
     }
+    exit 1
 }

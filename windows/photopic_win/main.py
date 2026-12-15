@@ -88,7 +88,10 @@ class PhotoPicMainWindow(QMainWindow):
             on_open_session=self.open_session,
             on_change_root=self.set_root_folder,
             on_open_hardware_settings=self._open_hardware_settings,
+            on_reconnect_usb=self.tether_service.request_reconnect,
+            get_usb_logs=lambda: list(self.tether_service.diagnostic_logs),
         )
+        self._last_device_banner: tuple[str, bool] = ("Esperando cámara USB / WPD...", False)
         self._workspace: SessionWorkspaceWidget | None = None
         self._wizard = GuidedSetupWizardWidget(
             self._hardware_audit,
@@ -176,6 +179,7 @@ class PhotoPicMainWindow(QMainWindow):
                 return
             self.close_session()
         if self._cloud_updater.install_staged_and_restart():
+            self.tether_service.stop()
             QApplication.quit()
 
     def open_session(self, session: PhotoSession, run_vision_ai: bool = False) -> None:
@@ -189,6 +193,7 @@ class PhotoPicMainWindow(QMainWindow):
             performance_prefs=self._perf_prefs,
             run_vision_ai_on_open=run_vision_ai,
         )
+        self._workspace.update_live_device_text(*self._last_device_banner)
         self._stack.addWidget(self._workspace)
         self._stack.setCurrentWidget(self._workspace)
         self._workspace.setFocus()
@@ -207,7 +212,11 @@ class PhotoPicMainWindow(QMainWindow):
         if devices:
             primary = devices[0]
             bat_suffix = f" · {primary.battery_level}%" if primary.battery_level is not None else ""
-            self._home.update_live_device_text(f"{primary.name} · {primary.status_label}{bat_suffix}", True)
+            status_text = f"{primary.name} · {primary.status_label}{bat_suffix}"
+            self._last_device_banner = (status_text, bool(primary.is_live))
+            self._home.update_live_device_text(status_text, bool(primary.is_live))
+            if self._workspace is not None:
+                self._workspace.update_live_device_text(status_text, bool(primary.is_live))
             for dev in devices:
                 if self._battery_tracker.evaluate(dev.fingerprint, dev.battery_level):
                     self._battery_label.setText(
@@ -216,7 +225,10 @@ class PhotoPicMainWindow(QMainWindow):
                     self._battery_banner.setVisible(True)
                     QApplication.beep()
         else:
+            self._last_device_banner = ("Esperando cámara USB / WPD...", False)
             self._home.update_live_device_text("Esperando cámara USB / WPD...", False)
+            if self._workspace is not None:
+                self._workspace.update_live_device_text("Esperando cámara USB / WPD...", False)
             self._battery_banner.setVisible(False)
 
     def closeEvent(self, event) -> None:

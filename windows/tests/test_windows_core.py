@@ -194,6 +194,73 @@ class TestWindowsCorePipeline(unittest.TestCase):
             svc._scan_watch_folders()
             self.assertEqual(staged, ["IMG_100.DNG"])
 
+    def test_native_wpd_helper_auto_registers_canon_and_ingests_photos(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            staged_events: list[tuple[Path, str, KnownDevice]] = []
+            device_updates: list[list] = []
+            svc = WindowsTetherService(
+                on_file_staged=lambda p, name, prof: staged_events.append((p, name, prof)),
+                on_devices_changed=lambda devs: device_updates.append(devs),
+            )
+
+            svc.handle_native_event_line(
+                '{"event":"devices","devices":[{"id":"\\\\\\\\?\\\\usb#vid_04a9&pid_3253#70d",'
+                '"name":"Canon EOS 70D","manufacturer":"Canon Inc.","mode":"canon_ptp",'
+                '"status":"Conectado vía Canon PTP directo","is_live":true,"battery":85}]}'
+            )
+            self.assertEqual(len(device_updates), 1)
+            self.assertEqual(len(device_updates[0]), 1)
+            cam = device_updates[0][0]
+            self.assertEqual(cam.name, "Canon EOS 70D")
+            self.assertEqual(cam.category, DeviceCategory.DSLR_MIRRORLESS)
+            self.assertEqual(cam.battery_level, 85)
+            self.assertTrue(cam.is_live)
+            # Previously, WPD cameras were NEVER added to known_devices -> 0% photo ingestion
+            self.assertIn(cam.fingerprint, svc.known_devices)
+            self.assertTrue(svc.known_devices[cam.fingerprint].auto_connect_on_plug)
+
+            # Toggling Compu+SD <-> Solo Compu must propagate to known_devices immediately
+            svc.set_keep_originals(False)
+            self.assertFalse(svc.keep_originals_on_device)
+            self.assertFalse(svc.known_devices[cam.fingerprint].keep_originals_on_device)
+
+            staged_cr2 = Path(tmp) / "_MG_6787.CR2"
+            staged_cr2.write_bytes(b"CANON_CR2_BYTES")
+            svc.handle_native_event_line(
+                '{"event":"photo","device_id":"\\\\\\\\?\\\\usb#vid_04a9&pid_3253#70d",'
+                '"device_name":"Canon EOS 70D","manufacturer":"Canon Inc.",'
+                '"filename":"_MG_6787.CR2","staged_path":"' + str(staged_cr2).replace("\\", "\\\\") + '","size":15}'
+            )
+            self.assertEqual(len(staged_events), 1)
+            self.assertEqual(staged_events[0][1], "_MG_6787.CR2")
+            self.assertEqual(staged_events[0][2].category, DeviceCategory.DSLR_MIRRORLESS)
+
+            # Diagnostic logs recorded cleanly
+            svc.handle_native_event_line('{"event":"log","level":"info","message":"Canon PTP ready"}')
+            self.assertTrue(any("Canon PTP ready" in entry for entry in svc.diagnostic_logs))
+
+    def test_wpd_device_classification_and_installer_files_present(self) -> None:
+        self.assertEqual(
+            WindowsTetherService._classify_category("EOS 70D", "Canon Inc.", "usb#vid_04a9"),
+            DeviceCategory.DSLR_MIRRORLESS,
+        )
+        self.assertEqual(
+            WindowsTetherService._classify_category("ILCE-7M4", "Sony", "usb#vid_054c"),
+            DeviceCategory.DSLR_MIRRORLESS,
+        )
+        self.assertEqual(
+            WindowsTetherService._classify_category("Apple iPhone", "Apple Inc.", "usb#vid_05ac"),
+            DeviceCategory.IPHONE_IOS,
+        )
+        self.assertEqual(
+            WindowsTetherService._classify_category("Galaxy S24", "Samsung", "usb#vid_04e8"),
+            DeviceCategory.ANDROID_PTP,
+        )
+        repo_root = Path(__file__).resolve().parents[2]
+        self.assertTrue((repo_root / "windows" / "native" / "photopic_wpd_helper.cpp").is_file())
+        self.assertTrue((repo_root / "windows" / "scripts" / "photopic_installer.iss").is_file())
+        self.assertTrue((repo_root / "windows" / "scripts" / "wpd_bridge.ps1").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

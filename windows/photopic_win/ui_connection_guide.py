@@ -82,26 +82,41 @@ _BRAND_GUIDES: list[tuple[str, str, str, list[str], str]] = [
 
 
 class ConnectionValidatorDialog(QDialog):
-    """Guides users through Windows WPD USB permissions, brand modes, and Canon/iOS/Android rules."""
+    """Guides users through Windows WPD/Canon-PTP USB permissions, brand modes, and live diagnostics."""
 
-    def __init__(self, current_device_status: str, parent=None) -> None:
+    def __init__(
+        self,
+        current_device_status: str,
+        on_reconnect=None,
+        diagnostic_logs: list[str] | None = None,
+        parent=None,
+    ) -> None:
         super().__init__(parent)
+        self._on_reconnect = on_reconnect
         self.setWindowTitle("Validador y Guía de Conexión USB — PhotoPic")
-        self.resize(780, 520)
+        self.resize(800, 580)
 
         root = QVBoxLayout(self)
         root.setSpacing(AppSpacing.MD)
 
-        status_lbl = QLabel(f"Estado WPD actual: {current_device_status}")
-        status_lbl.setStyleSheet(
+        status_row = QHBoxLayout()
+        self._status_lbl = QLabel(f"Estado USB / WPD actual: {current_device_status}")
+        self._status_lbl.setStyleSheet(
             f"background: {AppColors.ELEVATED_SURFACE}; border: 1px solid {AppColors.BORDER_SUBTLE}; "
             f"border-radius: 6px; padding: 8px 12px; color: {AppColors.TEXT_PRIMARY}; font-weight: 600;"
         )
-        root.addWidget(status_lbl)
+        status_row.addWidget(self._status_lbl, stretch=1)
+
+        if self._on_reconnect is not None:
+            reconnect_btn = QPushButton("Reconectar USB ahora")
+            reconnect_btn.setObjectName("PrimaryButton")
+            reconnect_btn.clicked.connect(self._handle_reconnect)
+            status_row.addWidget(reconnect_btn)
+        root.addLayout(status_row)
 
         note_lbl = QLabel(
-            "Si tu teléfono está en 'Solo carga' o tu iPhone bloqueado sin tocar 'Confiar', "
-            "Windows WPD oculta la carpeta DCIM hasta que cambies el modo USB."
+            "PhotoPic usa el driver estándar Windows WPD (y Canon PTP directo sobre WPD para Canon EOS) sin instalar Zadig ni WinUSB. "
+            "Si tu Canon tiene el Wi-Fi interno activo, apagalo en el menú para habilitar el puerto USB; cerrá EOS Utility / Lightroom antes de conectar."
         )
         note_lbl.setWordWrap(True)
         note_lbl.setStyleSheet(f"color: {AppColors.TEXT_SECONDARY}; font-size: 12px;")
@@ -123,6 +138,19 @@ class ConnectionValidatorDialog(QDialog):
         )
         root.addWidget(self._browser, stretch=1)
 
+        if diagnostic_logs:
+            log_lbl = QLabel("Registro reciente del motor USB/WPD:")
+            log_lbl.setStyleSheet(f"color: {AppColors.TEXT_TERTIARY}; font-size: 11px;")
+            root.addWidget(log_lbl)
+            log_box = QTextBrowser()
+            log_box.setMaximumHeight(110)
+            log_box.setPlainText("\n".join(diagnostic_logs[-12:]))
+            log_box.setStyleSheet(
+                f"background: {AppColors.STAGE_BG}; border: 1px solid {AppColors.BORDER_SUBTLE}; "
+                "border-radius: 6px; padding: 6px; font-family: Consolas, monospace; font-size: 11px;"
+            )
+            root.addWidget(log_box)
+
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         close_btn = QPushButton("Listo")
@@ -132,6 +160,11 @@ class ConnectionValidatorDialog(QDialog):
         root.addLayout(btn_row)
 
         self._render_guide(0)
+
+    def _handle_reconnect(self) -> None:
+        if self._on_reconnect is not None:
+            self._on_reconnect()
+            self._status_lbl.setText("Reescaneando dispositivos USB / WPD / Canon PTP...")
 
     def _render_guide(self, idx: int) -> None:
         if not (0 <= idx < len(_BRAND_GUIDES)):

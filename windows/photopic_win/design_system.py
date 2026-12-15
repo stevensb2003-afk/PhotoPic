@@ -106,5 +106,24 @@ def build_darkroom_stylesheet() -> str:
     QListWidget {{
         background-color: {AppColors.WINDOW_CANVAS};
         border: none;
+        outline: none;
+        padding: 6px;
+    }}
+    QListWidget::item {{
+        background-color: {AppColors.PANEL_SURFACE};
+        color: {AppColors.TEXT_PRIMARY};
+        border: 1px solid {AppColors.BORDER_SUBTLE};
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin: 3px 2px;
+    }}
+    QListWidget::item:hover {{
+        background-color: {AppColors.CONTROL_HOVER};
+        border: 1px solid {AppColors.BORDER_STRONG};
+    }}
+    QListWidget::item:selected {{
+        background-color: {AppColors.ELEVATED_SURFACE};
+        border: 1px solid {AppColors.APPROVE_GREEN};
+        color: {AppColors.TEXT_PRIMARY};
     }}
     """

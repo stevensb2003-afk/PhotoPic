@@ -6,7 +6,7 @@ La edición de **PhotoPic para Windows** comparte el mismo esquema de carpetas (
 
 ## 1. Requisitos del Sistema y Asistente Inicial
 - Windows 10 u 11 (64 bits).
-- **Opción A (Ejecutable portable):** Descargá `PhotoPic-Windows-x64.zip` desde **GitHub Releases**, descomprimilo y ejecutá `PhotoPic.exe`.
+- **Opción A (Instalador directo 1 clic — Recomendado):** Descargá [**PhotoPic-Windows-Setup.exe**](https://github.com/stevensb2003-afk/PhotoPic/releases/latest/download/PhotoPic-Windows-Setup.exe) desde **GitHub Releases**, hacé doble clic → **Siguiente** → **Instalar** (no requiere descomprimir `.zip` ni permisos de administrador, y habilita actualizaciones automáticas OTA).
 - **Opción B (Desde código fuente):** Python 3.10 – 3.12.
 - En el primer arranque, el **Asistente de Instalación Inicial** detecta CPU, núcleos, memoria RAM (`GlobalMemoryStatusEx`) y librerías IA instaladas para recomendar entre **Estudio Completo**, **Equilibrado** o **Modo Ligero (Sin IA)**. Podés reabrir este panel desde **"Rendimiento e IA..."** en la barra superior o borrar descartes en `Archivadas` con el Popover de confirmación (**`Eliminar archivo...`** / **`Vaciar Archivadas...`**).
 
@@ -35,7 +35,8 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ## 3. Tethering en Windows (WPD USB + Watchfolder / Tarjeta SD)
 
-1. **Teléfonos Android y iPhone / Cámaras PTP:** Windows soporta de fábrica tanto **MTP ("Transferir archivos")** como **PTP ("Transferir imágenes")** a través de **Windows Portable Devices (`Shell.Application`)** (`windows/scripts/wpd_bridge.ps1`).
+1. **Cámaras Canon EOS (70D, 80D, 90D, Rebel, 5D, 6D, serie R) por USB:** PhotoPic incluye el motor nativo **`photopic_wpd_helper.exe`** que habla **Canon EOS PTP directo sobre el driver estándar Windows WPD** (sin instalar Zadig ni WinUSB), soportando **`Compu + SD`** y **`Solo Compu`**, lectura de batería en tiempo real y descarga instantánea al disparar (apagá el Wi-Fi interno en la cámara y cerrá EOS Utility / Lightroom antes de conectar).
+2. **Nikon, Sony, Fujifilm, Android y iPhone por USB:** El mismo motor nativo WPD escucha eventos `WPD_EVENT_OBJECT_ADDED` y sincroniza fotos nuevas por stream WPD directo (en cualquier idioma de Windows, incluyendo español) respetando el escudo anti-galería antigua.
 2. **Watchfolder directo para cámaras con software del fabricante / lectores USB-C:** Desde el espacio de trabajo podés pulsar **"Vincular Carpeta/SD USB..."** para monitorear en vivo cualquier carpeta de captura (por ejemplo de EOS Utility, Nikon NX Tether o una tarjeta CFexpress/SD conectada por Thunderbolt 4).
 3. El escudo `TetherBaselineGate` indexa las fotos previas al vincular para que **nunca se descarguen fotos viejas**.
 

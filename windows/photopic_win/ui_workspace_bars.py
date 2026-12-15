@@ -16,6 +16,7 @@ def build_workspace_topbar(
     timer_widget=None,
     on_import_folder=None,
     on_detect_faces=None,
+    on_open_usb_validator=None,
 ) -> tuple[QFrame, dict]:
     top = QFrame()
     top.setObjectName("TopBar")
@@ -45,6 +46,16 @@ def build_workspace_topbar(
     lay.addWidget(tab_sel)
     lay.addWidget(tab_arch)
     lay.addStretch()
+
+    device_pill = QPushButton("● Esperando cámara USB...")
+    device_pill.setToolTip("Estado de conexión USB / Canon PTP / WPD (clic para validar o reconectar)")
+    device_pill.setStyleSheet(
+        f"background: {AppColors.ELEVATED_SURFACE}; border: 1px solid {AppColors.BORDER_SUBTLE}; "
+        f"color: {AppColors.TEXT_SECONDARY}; border-radius: 12px; padding: 4px 10px; font-size: 11px;"
+    )
+    if on_open_usb_validator is not None:
+        device_pill.clicked.connect(on_open_usb_validator)
+    lay.addWidget(device_pill)
 
     if on_detect_faces is not None:
         ai_btn = QPushButton("Detectar rostros")
@@ -77,7 +88,13 @@ def build_workspace_topbar(
         "border-radius: 10px; padding: 4px 10px; font-weight: 600;"
     )
     lay.addWidget(edit_badge)
-    return top, {"tab_cull": tab_cull, "tab_sel": tab_sel, "tab_arch": tab_arch, "edit_badge": edit_badge}
+    return top, {
+        "tab_cull": tab_cull,
+        "tab_sel": tab_sel,
+        "tab_arch": tab_arch,
+        "edit_badge": edit_badge,
+        "device_pill": device_pill,
+    }
 
 
 def build_workspace_bottom_controls(callbacks: dict) -> tuple[QFrame, QCheckBox]:

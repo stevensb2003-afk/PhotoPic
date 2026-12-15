@@ -409,3 +409,41 @@ package struct DynamicDeviceStatusBanner: View {
         }
     }
 }
+
+/// Strictly bounded aspect-fill thumbnail renderer drawn via `Canvas` so tall portrait
+/// or wide landscape images NEVER expand SwiftUI/AppKit hit-test, hover, or tooltip
+/// frames beyond the visible tile bounds in `LazyVGrid`.
+package struct BoundedFillThumbnailView: View {
+    let image: CGImage?
+
+    package init(image: CGImage?) {
+        self.image = image
+    }
+
+    package var body: some View {
+        ZStack {
+            AppColors.stageBackground
+            if let image {
+                Canvas { context, size in
+                    let imgW = CGFloat(image.width)
+                    let imgH = CGFloat(image.height)
+                    guard imgW > 0, imgH > 0, size.width > 0, size.height > 0 else { return }
+                    let scale = max(size.width / imgW, size.height / imgH)
+                    let drawW = imgW * scale
+                    let drawH = imgH * scale
+                    let rect = CGRect(
+                        x: (size.width - drawW) / 2.0,
+                        y: (size.height - drawH) / 2.0,
+                        width: drawW,
+                        height: drawH
+                    )
+                    context.draw(Image(decorative: image, scale: 1.0, orientation: .up), in: rect)
+                }
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}

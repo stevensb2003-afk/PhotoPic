@@ -37,10 +37,13 @@ class SelectedTabWidget(QWidget):
         self.on_rotate_item = on_rotate_item
         self._renderer = renderer
         self._items: list[PhotoItem] = []
+        self._rendered_item_id: str | None = None
 
         lay = QVBoxLayout(self)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self._list = QListWidget()
+        self._list.setMouseTracking(True)
+        self._list.setUniformItemSizes(True)
         self._list.currentRowChanged.connect(self._render_selected_preview)
         self._preview = SwipeablePhotoStage()
         self._preview.setText("Seleccioná una foto para inspeccionar (Ctrl + rueda para zoom)")
@@ -70,33 +73,43 @@ class SelectedTabWidget(QWidget):
         row.addWidget(self._archive_btn)
         lay.addLayout(row)
 
-    def set_items(self, items: list[PhotoItem]) -> None:
+    def set_items(self, items: list[PhotoItem], force_refresh: bool = False) -> None:
         prev_id = self.current_item().id if self.current_item() is not None else None
         self._items = list(items)
-        self._list.clear()
-        selected_row = 0
-        for idx, item in enumerate(self._items):
-            suffix = " +JPG" if item.paired_compressed_path is not None else ""
-            tags_preview = ""
-            if item.vision_tags and item.vision_tags.all_tags:
-                tags_preview = f"  ·  {', '.join(item.vision_tags.all_tags[:3])}"
-            QListWidgetItem(f"{item.filename} ({item.format_extension}{suffix}){tags_preview}", self._list)
-            if prev_id and item.id == prev_id:
-                selected_row = idx
-        if self._items:
-            self._list.setCurrentRow(selected_row)
+        self._list.blockSignals(True)
+        try:
+            self._list.clear()
+            selected_row = 0
+            for idx, item in enumerate(self._items):
+                suffix = " +JPG" if item.paired_compressed_path is not None else ""
+                tags_preview = ""
+                if item.vision_tags and item.vision_tags.all_tags:
+                    tags_preview = f"  ·  {', '.join(item.vision_tags.all_tags[:3])}"
+                QListWidgetItem(f"{item.filename} ({item.format_extension}{suffix}){tags_preview}", self._list)
+                if prev_id and item.id == prev_id:
+                    selected_row = idx
+            if self._items:
+                self._list.setCurrentRow(selected_row)
+        finally:
+            self._list.blockSignals(False)
+
         has_items = bool(self._items)
         self._rotate_btn.setEnabled(has_items)
         self._return_btn.setEnabled(has_items)
         self._archive_btn.setEnabled(has_items)
-        self._render_selected_preview(self._list.currentRow())
+        current = self.current_item()
+        if force_refresh or (current.id if current else None) != self._rendered_item_id:
+            self._render_selected_preview(self._list.currentRow())
 
     def _render_selected_preview(self, row: int) -> None:
         self._preview.reset_zoom()
         if not (0 <= row < len(self._items)) or self._renderer is None:
+            self._rendered_item_id = None
             self._preview.setPixmap(QPixmap())
             return
-        payload = self._renderer.render_image(self._items[row], max_dimension=1600, full_sensor=False)
+        target = self._items[row]
+        self._rendered_item_id = target.id
+        payload = self._renderer.render_image(target, max_dimension=1600, full_sensor=False)
         if payload:
             qimg = QImage(payload.rgb_bytes, payload.width, payload.height, payload.width * 3, QImage.Format.Format_RGB888)
             self._preview.setPixmap(QPixmap.fromImage(qimg))

@@ -219,23 +219,13 @@ private struct ArchivedTileView: View {
     @State private var isHovered = false
 
     var body: some View {
+        let activeThumb = cachedThumbnail ?? thumbnail
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: AppSpacing.xs) {
-                ZStack {
-                    AppColors.stageBackground
-                    if let activeThumb = thumbnail ?? cachedThumbnail {
-                        Image(decorative: activeThumb, scale: 1.0, orientation: .up)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                    } else {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-                .frame(height: 112)
-                .frame(maxWidth: .infinity)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: AppRadius.sm, style: .continuous))
+                BoundedFillThumbnailView(image: activeThumb)
+                    .frame(height: 112)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: AppRadius.sm, style: .continuous))
 
                 HStack {
                     Text(item.filename)
@@ -249,18 +239,28 @@ private struct ArchivedTileView: View {
                 }
             }
             .padding(AppSpacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(isSelected ? AppColors.elevatedSurface : (isHovered ? AppColors.controlHover : AppColors.panelSurface))
             .clipShape(RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous)
-                    .stroke(isSelected ? AppColors.borderFocus : (isHovered ? AppColors.borderStrong : AppColors.borderSubtle), lineWidth: AppSpacing.hairline)
+                    .stroke(
+                        isSelected ? AppColors.borderFocus : (isHovered ? AppColors.borderStrong : AppColors.borderSubtle),
+                        lineWidth: isSelected ? 1.5 : AppSpacing.hairline
+                    )
             )
+            .contentShape(RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous))
         }
         .buttonStyle(.plain)
+        .contentShape(RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous))
         .onHover { isHovered = $0 }
         .help("Ver \(item.filename)")
-        .task(id: item.id) {
-            thumbnail = await loadThumbnail()
+        .task(id: "\(item.id)|\(cachedThumbnail == nil)") {
+            if let cachedThumbnail {
+                thumbnail = cachedThumbnail
+            } else {
+                thumbnail = await loadThumbnail()
+            }
         }
     }
 }

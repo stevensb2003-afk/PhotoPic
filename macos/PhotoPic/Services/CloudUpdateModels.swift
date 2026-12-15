@@ -12,6 +12,7 @@ package struct CloudReleaseManifest: Codable, Sendable, Equatable {
     package let macosSha256: String
     package let macosSizeBytes: Int64
     package let macosDmgURL: String?
+    package let windowsInstallerURL: String?
     package let windowsZipURL: String?
     package let windowsSha256: String?
     package let windowsSizeBytes: Int64?
@@ -26,6 +27,7 @@ package struct CloudReleaseManifest: Codable, Sendable, Equatable {
         macosSha256: String,
         macosSizeBytes: Int64,
         macosDmgURL: String? = nil,
+        windowsInstallerURL: String? = nil,
         windowsZipURL: String? = nil,
         windowsSha256: String? = nil,
         windowsSizeBytes: Int64? = nil
@@ -39,6 +41,7 @@ package struct CloudReleaseManifest: Codable, Sendable, Equatable {
         self.macosSha256 = macosSha256
         self.macosSizeBytes = macosSizeBytes
         self.macosDmgURL = macosDmgURL
+        self.windowsInstallerURL = windowsInstallerURL
         self.windowsZipURL = windowsZipURL
         self.windowsSha256 = windowsSha256
         self.windowsSizeBytes = windowsSizeBytes

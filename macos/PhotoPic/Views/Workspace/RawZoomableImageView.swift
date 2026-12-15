@@ -62,6 +62,7 @@ package struct RawZoomableImageView: View {
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
                         .frame(maxWidth: proxy.size.width, maxHeight: proxy.size.height)
+                        .allowsHitTesting(false)
                 } else if isLoadingViewport {
                     loadingPlaceholder(label: "Revelando sensor RAW en GPU...")
                 } else {
@@ -74,6 +75,7 @@ package struct RawZoomableImageView: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
+            .contentShape(Rectangle())
         }
     }
 
@@ -95,6 +97,7 @@ package struct RawZoomableImageView: View {
             .interpolation(.high)
             .frame(width: scaledW, height: scaledH)
             .offset(x: clampedX, y: clampedY)
+            .allowsHitTesting(false)
     }
 
     @ViewBuilder
@@ -116,6 +119,7 @@ package struct RawZoomableImageView: View {
             .interpolation(.none)
             .frame(width: pixelWidth, height: pixelHeight)
             .offset(x: clampedX, y: clampedY)
+            .allowsHitTesting(false)
     }
 
     private func zoomOverlayBadge(containerSize: CGSize) -> some View {

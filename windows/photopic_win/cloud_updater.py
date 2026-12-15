@@ -190,6 +190,8 @@ class CloudAutoUpdaterWin:
 $ErrorActionPreference = "Stop"
 $TargetPid = {os.getpid()}
 while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 300 }}
+Get-Process -Name "photopic_wpd_helper" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 300
 Copy-Item -Path "{self._staged_dir}\\*" -Destination "{target_dir}" -Recurse -Force
 Start-Process -FilePath "{target_exe}"
 Remove-Item -Path "{self._staged_dir.parent}" -Recurse -Force -ErrorAction SilentlyContinue
