@@ -15,6 +15,7 @@
 #include <PortableDevice.h>
 #include <PortableDeviceApi.h>
 #include <initguid.h>
+#include <propkeydef.h>
 #include <WpdMtpExtensions.h>
 
 #include <algorithm>
@@ -38,6 +39,7 @@
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "oleaut32.lib")
+#pragma comment(lib, "uuid.lib")
 #pragma comment(lib, "portabledeviceguids.lib")
 
 namespace {

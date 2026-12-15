@@ -35,19 +35,42 @@ function Build-NativeWpdHelper {
 
     Write-Host "==> Compiling native Windows WPD + Canon EOS PTP helper (photopic_wpd_helper.exe)..."
     $objOut = Join-Path $HelperBinDir "photopic_wpd_helper.obj"
+    $compileLog = Join-Path $HelperBinDir "compile_wpd_helper.log"
     if ($vcvars) {
-        $cmdLine = "`"$vcvars`" && cl /nologo /O2 /MT /EHsc /utf-8 /std:c++17 /Fo:`"$objOut`" `"$NativeCpp`" /Fe:`"$HelperExe`" ole32.lib oleaut32.lib portabledeviceguids.lib"
-        cmd.exe /c $cmdLine
+        $buildBat = Join-Path $HelperBinDir "compile_wpd_helper.cmd"
+        @(
+            "@echo off",
+            "call `"$vcvars`" >nul",
+            "if errorlevel 1 exit /b 1",
+            "cl.exe /nologo /O2 /MT /EHsc /utf-8 /std:c++17 /Fo`"$objOut`" `"$NativeCpp`" /Fe`"$HelperExe`" ole32.lib oleaut32.lib uuid.lib portabledeviceguids.lib",
+            "exit /b %ERRORLEVEL%"
+        ) | Set-Content -Path $buildBat -Encoding ASCII
+        try {
+            $outLines = & cmd.exe /d /c "call `"$buildBat`"" 2>&1
+            $exitCode = $LASTEXITCODE
+        } finally {
+            if (Test-Path $buildBat) { Remove-Item -Force $buildBat }
+        }
+        $outLines | Tee-Object -FilePath $compileLog | Write-Host
+        if ($exitCode -ne 0 -or -not (Test-Path $HelperExe)) {
+            $outLines | Select-Object -Last 20 | ForEach-Object { Write-Host "::error::$_" }
+            throw "Failed to compile $HelperExe (exit code $exitCode)."
+        }
     } elseif ($clCmd) {
-        & cl.exe /nologo /O2 /MT /EHsc /utf-8 /std:c++17 "/Fo:$objOut" "$NativeCpp" "/Fe:$HelperExe" ole32.lib oleaut32.lib portabledeviceguids.lib
+        $outLines = & cl.exe /nologo /O2 /MT /EHsc /utf-8 /std:c++17 "/Fo$objOut" "$NativeCpp" "/Fe$HelperExe" ole32.lib oleaut32.lib uuid.lib portabledeviceguids.lib 2>&1
+        $exitCode = $LASTEXITCODE
+        $outLines | Tee-Object -FilePath $compileLog | Write-Host
+        if ($exitCode -ne 0 -or -not (Test-Path $HelperExe)) {
+            $outLines | Select-Object -Last 20 | ForEach-Object { Write-Host "::error::$_" }
+            throw "Failed to compile $HelperExe (exit code $exitCode)."
+        }
     } else {
+        Write-Host "::error::MSVC C++ compiler (cl.exe / vcvars64.bat) not found."
         throw "MSVC C++ compiler (cl.exe / vcvars64.bat) not found; cannot build native WPD camera helper."
     }
 
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $HelperExe)) {
-        throw "Failed to compile $HelperExe (exit code $LASTEXITCODE)."
-    }
     if (Test-Path $objOut) { Remove-Item -Force $objOut }
+    if (Test-Path $compileLog) { Remove-Item -Force $compileLog }
 
     Write-Host "==> Running native WPD helper self-test..."
     $selfTestOut = & "$HelperExe" --self-test
@@ -121,14 +144,17 @@ try {
     }
     if ($iscc -and (Test-Path $InnoScript)) {
         Write-Host "==> Building one-click Windows Installer ($SetupExe) via Inno Setup..."
-        & "$iscc" `
+        $isccOut = & "$iscc" `
             "/DMyAppVersion=$FullVer" `
             "/DSourceDir=$OutDist" `
             "/DOutputDir=$RepoRoot\dist" `
             "/DIconFile=$WinRoot\assets\AppIcon.ico" `
-            "$InnoScript"
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $SetupExe)) {
-            throw "Inno Setup failed to create $SetupExe (exit $LASTEXITCODE)."
+            "$InnoScript" 2>&1
+        $isccExit = $LASTEXITCODE
+        $isccOut | Write-Host
+        if ($isccExit -ne 0 -or -not (Test-Path $SetupExe)) {
+            $isccOut | Select-Object -Last 20 | ForEach-Object { Write-Host "::error::$_" }
+            throw "Inno Setup failed to create $SetupExe (exit $isccExit)."
         }
         Write-Host "Windows Installer READY: $SetupExe"
     } else {
