@@ -573,6 +573,66 @@ package enum CorePipelineVerification {
             "Compact 24-byte 0xC186 RequestObjectTransfer must parse cleanly as CR2 RAM transfer"
         )
 
-        print("[PASS] 7. Folder session import, group/session rename, persistent Shift rotation, Canon ISO/Tv/Av PTP payloads, LiveView overlays & <=10% battery alerts")
+        // Verify Canon EVFOutputDevice (0xD1B0) mirror-down constant == 0 (never 1=TFT mirror-up!)
+        try assertTrue(
+            CanonPTPCode.evfOutputOffMirrorDown == 0 && CanonPTPCode.evfOutputPC == 2,
+            "Canon EVFOutputDevice Off/MirrorDown must be 0 and PC must be 2"
+        )
+
+        // Verify structured 0x9153 GetViewFinderData record extraction (skips metadata segment type 4, extracts JPEG segment type 1)
+        let fakeJPEG = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0xFF, 0xD9])
+        var lvBlob = Data()
+        for word: UInt32 in [16, 4, 0x0000_03C0, 0x0000_0280] { // type 4 metadata segment
+            var le = word.littleEndian
+            withUnsafeBytes(of: &le) { lvBlob.append(contentsOf: $0) }
+        }
+        for word: UInt32 in [UInt32(8 + fakeJPEG.count), 1] { // type 1 JPEG segment
+            var le = word.littleEndian
+            withUnsafeBytes(of: &le) { lvBlob.append(contentsOf: $0) }
+        }
+        lvBlob.append(fakeJPEG)
+        let extractedLV = CanonUSBPTPCodec.extractLiveViewJPEG(from: lvBlob)
+        try assertTrue(extractedLV == fakeJPEG, "extractLiveViewJPEG must extract JPEG segment type 1 cleanly")
+
+        // Verify 0xC189 PropValueChanged for EVFOutputDevice (0xD1B0) extraction
+        var evfChangeBlob = Data()
+        for word: UInt32 in [16, 0xC189, CanonPTPCode.propEVFOutputDevice, 0] {
+            var le = word.littleEndian
+            withUnsafeBytes(of: &le) { evfChangeBlob.append(contentsOf: $0) }
+        }
+        try assertTrue(
+            CanonUSBPTPCodec.extractEVFOutputDeviceChange(from: evfChangeBlob) == 0,
+            "extractEVFOutputDeviceChange must decode 0xD1B0 = 0 from 0xC189 event"
+        )
+
+        // Verify Compu+SD (0x06) capture event prioritization & deduplication:
+        // 0xC186 RAM transfer must precede 0xC181 SD copy and suppress duplicate SD copy of same filename while keeping JPG pair.
+        let sdCopyCR2 = CanonEOSEventObject(handle: 0x0001_0001, objectFormat: 0xB103, fileSize: 24_000_000, filename: "IMG_6808.CR2", isRAMTransfer: false)
+        let ramCR2 = CanonEOSEventObject(handle: 0x9100_0001, objectFormat: 0xB103, fileSize: 24_000_000, filename: "IMG_6808.CR2", isRAMTransfer: true)
+        let ramJPG = CanonEOSEventObject(handle: 0x9100_0002, objectFormat: 0x3801, fileSize: 4_200_000, filename: "IMG_6808.JPG", isRAMTransfer: true)
+        let prioritizedBatch = CanonUSBPTPCodec.prioritizeAndFilterCaptureEvents(
+            [sdCopyCR2, ramCR2, ramJPG],
+            seenHandles: [],
+            recentRAMFilenames: [:],
+            now: Date()
+        )
+        try assertTrue(
+            prioritizedBatch.count == 2
+                && prioritizedBatch[0].handle == 0x9100_0001
+                && prioritizedBatch[1].handle == 0x9100_0002,
+            "Compu+SD dedup must prioritize RAM CR2+JPG and suppress duplicate SD copy of IMG_6808.CR2"
+        )
+        let followUpSDOnly = CanonUSBPTPCodec.prioritizeAndFilterCaptureEvents(
+            [sdCopyCR2],
+            seenHandles: [0x9100_0001],
+            recentRAMFilenames: ["img_6808.cr2": Date()],
+            now: Date()
+        )
+        try assertTrue(
+            followUpSDOnly.isEmpty,
+            "Delayed 0xC181 SD copy arriving within 15s of 0xC186 RAM transfer must be suppressed"
+        )
+
+        print("[PASS] 7. Folder session import, group/session rename, persistent Shift rotation, Canon PTP LiveView/EVF/dedup, overlays & <=10% battery alerts")
     }
 }

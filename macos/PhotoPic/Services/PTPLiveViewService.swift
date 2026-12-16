@@ -171,9 +171,6 @@ package final class PTPLiveViewService {
             }
             try? await Task.sleep(for: .milliseconds(350))
             _ = await sendCommand(camera: cam, opCode: CanonPTP.getEvent)
-            if isStreaming {
-                _ = await setCanonPropUInt32(camera: cam, propCode: CanonPTP.propEVFOutputDevice, value: 3)
-            }
             return ok
         } else if activeVendorID == NikonPTP.vendorID {
             let resp = await sendCommand(camera: cam, opCode: NikonPTP.initiateCaptureRecInMedia, params: [0xFFFF_FFFF, 0])
@@ -198,9 +195,9 @@ package final class PTPLiveViewService {
             _ = await sendCommand(camera: camera, opCode: CanonPTP.setEventMode, params: [1])
             let evfModeResp = await setCanonPropUInt32(camera: camera, propCode: CanonPTP.propEVFMode, value: 1)
             try? await Task.sleep(for: .milliseconds(160))
-            var outResp = await setCanonPropUInt32(camera: camera, propCode: CanonPTP.propEVFOutputDevice, value: 3)
+            var outResp = await setCanonPropUInt32(camera: camera, propCode: CanonPTP.propEVFOutputDevice, value: 2)
             if outResp != 0x2001 {
-                outResp = await setCanonPropUInt32(camera: camera, propCode: CanonPTP.propEVFOutputDevice, value: 2)
+                outResp = await setCanonPropUInt32(camera: camera, propCode: CanonPTP.propEVFOutputDevice, value: 3)
             }
             try? await Task.sleep(for: .milliseconds(160))
             _ = await sendCommand(camera: camera, opCode: CanonPTP.getEvent)

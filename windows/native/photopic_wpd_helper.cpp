@@ -34,6 +34,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -908,24 +909,6 @@ CanonParsedState parse_canon_eos_events(const std::vector<uint8_t>& data, int& f
     return out;
 }
 
-void canon_activate_tft_screen(IPortableDevice* device) {
-    Sleep(100);
-    auto evf_mode = build_eos_set_prop_u32(0xD1B1, 1);
-    MtpResult r1 = mtp_exec_write(device, 0x9110, {}, evf_mode);
-    if (r1.ok && (r1.response_code == 0x2019 || r1.response_code == 0xA102)) {
-        Sleep(150);
-        mtp_exec_write(device, 0x9110, {}, evf_mode);
-    }
-    Sleep(120);
-    auto out_tft = build_eos_set_prop_u32(0xD1B0, 1);
-    MtpResult r2 = mtp_exec_write(device, 0x9110, {}, out_tft);
-    if (r2.ok && (r2.response_code == 0x2019 || r2.response_code == 0xA102)) {
-        Sleep(150);
-        mtp_exec_write(device, 0x9110, {}, out_tft);
-    }
-    mtp_exec_no_data(device, 0x911C); // ResetUILock
-}
-
 void canon_apply_capture_dest(IPortableDevice* device, bool keep_on_sd, uint32_t detected_card_dest) {
     if (!keep_on_sd) {
         mtp_exec_write(device, 0x9110, {}, build_eos_set_prop_u32(0xD11C, 0x04));
@@ -967,11 +950,13 @@ bool canon_download_and_stage(IPortableDevice* device, const CanonEventObject& o
 
     bool ok = false;
     if (obj.is_ram_transfer || obj.file_size > 0) {
+        // Match libgphoto2: standard GetPartialObject (0x101B) in 1 MB chunks first,
+        // falling back to 0x9107 only if unsupported on offset 0.
         const uint32_t chunk_size = 1048576u;
         uint32_t offset = 0;
         const uint32_t total = obj.file_size;
-        uint16_t primary_op = obj.is_ram_transfer ? 0x9107 : 0x101B;
-        uint16_t secondary_op = obj.is_ram_transfer ? 0x101B : 0x9107;
+        uint16_t primary_op = 0x101B;
+        uint16_t secondary_op = 0x9107;
         bool chunks_failed = false;
 
         while (total == 0 || offset < total) {
@@ -1051,15 +1036,16 @@ bool run_canon_eos_session(IPortableDevice* device, const DeviceInfoSnapshot& in
     }
 
     mtp_exec_no_data(device, 0x9115, {1}); // EOS_SetEventMode(1)
+    // Unlock camera UI and leave 0xD1B0/0xD1B1 untouched (0xD1B0=0 mirror DOWN) so optical viewfinder
+    // and external hot-shoe flashes work 100% natively! Never write read-only 0xD1DC.
     mtp_exec_no_data(device, 0x911C);      // EOS_ResetUILock
-    mtp_exec_write(device, 0x9110, {}, build_eos_set_prop_u32(0xD1DC, 0));
 
     int file_counter = 0;
     int battery = initial_info.battery;
     uint32_t detected_card_dest = 0;
 
     // Drain initial boot events (never download pre-existing photos!)
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
         MtpResult boot = mtp_exec_read(device, 0x9116);
         if (boot.ok && !boot.data.empty()) {
             CanonParsedState parsed = parse_canon_eos_events(boot.data, file_counter);
@@ -1071,12 +1057,13 @@ bool run_canon_eos_session(IPortableDevice* device, const DeviceInfoSnapshot& in
 
     uint64_t last_keep_gen = g_keep_generation.load();
     canon_apply_capture_dest(device, g_keep_originals.load(), detected_card_dest);
-    canon_activate_tft_screen(device);
 
     g_state.update_status(initial_info.pnp_id, "canon_ptp", "Conectado vía Canon PTP directo", true, battery);
     emit_log("info", "Canon EOS Direct PTP over WPD active on " + initial_info.name);
 
     std::unordered_set<uint32_t> seen_handles;
+    std::unordered_map<std::string, ULONGLONG> recent_ram_names;
+    int downloads_since_cap_refresh = 0;
     int consecutive_errors = 0;
 
     while (!g_shutdown.load() && !stop_flag.load()) {
@@ -1108,27 +1095,52 @@ bool run_canon_eos_session(IPortableDevice* device, const DeviceInfoSnapshot& in
                 g_state.update_status(initial_info.pnp_id, "canon_ptp", "Conectado vía Canon PTP directo", true, battery);
             }
 
+            // Process RAM transfers (0xC186) first and suppress redundant SD copies (0xC181) of the same filename.
+            std::stable_sort(parsed.objects.begin(), parsed.objects.end(),
+                             [](const CanonEventObject& a, const CanonEventObject& b) {
+                                 return a.is_ram_transfer && !b.is_ram_transfer;
+                             });
+
+            ULONGLONG now_ms = GetTickCount64();
+            for (auto it = recent_ram_names.begin(); it != recent_ram_names.end();) {
+                if (now_ms - it->second > 30000ULL) it = recent_ram_names.erase(it);
+                else ++it;
+            }
+
             bool downloaded_any = false;
             for (const auto& obj : parsed.objects) {
                 if (seen_handles.count(obj.handle) > 0) continue;
                 seen_handles.insert(obj.handle);
                 if (!is_supported_image_filename(obj.filename)) continue;
 
+                std::string key = to_lower_ascii(obj.filename);
+                if (!obj.is_ram_transfer) {
+                    auto it = recent_ram_names.find(key);
+                    if (it != recent_ram_names.end() && (now_ms - it->second) < 15000ULL) {
+                        continue;
+                    }
+                } else {
+                    recent_ram_names[key] = now_ms;
+                }
+
                 g_state.update_status(initial_info.pnp_id, "canon_ptp", "Descargando " + obj.filename + "...", true, battery);
                 if (canon_download_and_stage(device, obj, initial_info, staging_root)) {
                     downloaded_any = true;
+                    if (obj.is_ram_transfer) ++downloads_since_cap_refresh;
                 }
             }
             if (downloaded_any) {
                 g_state.update_status(initial_info.pnp_id, "canon_ptp", "Conectado vía Canon PTP directo", true, battery);
-                canon_activate_tft_screen(device);
+                if (downloads_since_cap_refresh >= 5) {
+                    downloads_since_cap_refresh = 0;
+                    mtp_exec_no_data(device, 0x911A, {0x0FFFFFFFu, 0x00001000u, 0x00000001u});
+                }
             }
         }
-        Sleep(150);
+        Sleep(140);
     }
 
-    // Restore camera gracefully
-    mtp_exec_write(device, 0x9110, {}, build_eos_set_prop_u32(0xD1B0, 1));
+    // Restore camera gracefully without forcing TFT mirror-up Live View (0xD1B0 = 1)
     mtp_exec_no_data(device, 0x911C);
     mtp_exec_no_data(device, 0x9115, {0});
     mtp_exec_no_data(device, 0x9114, {0});

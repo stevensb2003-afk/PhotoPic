@@ -52,6 +52,16 @@ package enum CanonPTPCode {
     package static let propEVFMode: UInt32 = 0xD1B1
     package static let propStroboFiring: UInt32 = 0xD1DC
 
+    // EVFOutputDevice (0xD1B0) bitmask values (verified against libgphoto2 config.c):
+    // 0 = Off (mirror DOWN, optical viewfinder, external hot-shoe flash works natively)
+    // 1 = TFT (camera LCD Live View — mirror LOCKED UP)
+    // 2 = PC  (host USB Live View — mirror LOCKED UP)
+    // 3 = TFT | PC (both — mirror LOCKED UP)
+    package static let evfOutputOffMirrorDown: UInt32 = 0
+    package static let evfOutputTFT: UInt32 = 1
+    package static let evfOutputPC: UInt32 = 2
+    package static let evfOutputTFTAndPC: UInt32 = 3
+
     // CaptureDestination values
     package static let captureDestCardPrimary: UInt32 = 0x0001
     package static let captureDestCardSecondary: UInt32 = 0x0002
@@ -254,6 +264,80 @@ package enum CanonUSBPTPCodec {
         default: "JPG"
         }
         return String(format: "CANON_%04d.%@", counter, ext)
+    }
+
+    /// Extracts the JPEG preview payload from a Canon `0x9153` (`GetViewFinderData`) response.
+    /// Parses structured `[uint32 len][uint32 type][payload]` segments (types `1`, `9`, `11` per libgphoto2)
+    /// and falls back to raw `FF D8 ... FF D9` scanning if a firmware omits the record header.
+    package static func extractLiveViewJPEG(from payload: Data) -> Data? {
+        var offset = 0
+        while offset + 8 <= payload.count {
+            let segLen = Int(readUInt32LE(payload, at: offset))
+            let segType = readUInt32LE(payload, at: offset + 4)
+            guard segLen >= 8, offset + segLen <= payload.count else { break }
+            if segType == 1 || segType == 9 || segType == 11 {
+                let jpegSlice = payload.subdata(in: (offset + 8)..<(offset + segLen))
+                if jpegSlice.count >= 4 && jpegSlice[0] == 0xFF && jpegSlice[1] == 0xD8 {
+                    return jpegSlice
+                }
+            }
+            offset += segLen
+        }
+        return PTPLiveViewService.extractEmbeddedJPEG(from: payload)
+    }
+
+    /// Scans a `0x9116` (`eosGetEvent`) payload for `0xC189` (`PropValueChanged`) on `0xD1B0` (`EVFOutputDevice`).
+    /// Returns the last reported bitmask (`0` = Off/mirror DOWN, `1` = TFT, `2` = PC, `3` = TFT+PC), if present.
+    package static func extractEVFOutputDeviceChange(from payload: Data) -> UInt32? {
+        var offset = 0
+        var latest: UInt32?
+        while offset + 8 <= payload.count {
+            let entrySize = Int(readUInt32LE(payload, at: offset))
+            let eventCode = readUInt32LE(payload, at: offset + 4)
+            if entrySize == 8 && eventCode == 0 { break }
+            guard entrySize >= 8, offset + entrySize <= payload.count else { break }
+            if eventCode == 0xC189, entrySize >= 16 {
+                let propCode = readUInt32LE(payload, at: offset + 8)
+                if propCode == CanonPTPCode.propEVFOutputDevice {
+                    latest = readUInt32LE(payload, at: offset + 12)
+                }
+            }
+            offset += entrySize
+        }
+        return latest
+    }
+
+    /// Deduplicates `Compu + SD` (`0x06`) double-events where Canon emits both `0xC186` (RAM transfer)
+    /// and `0xC181` (SD copy) for the exact same captured file. RAM transfers always take priority.
+    package static func prioritizeAndFilterCaptureEvents(
+        _ events: [CanonEOSEventObject],
+        seenHandles: Set<UInt32>,
+        recentRAMFilenames: [String: Date],
+        now: Date = Date()
+    ) -> [CanonEOSEventObject] {
+        let sorted = events.sorted { lhs, rhs in
+            if lhs.isRAMTransfer != rhs.isRAMTransfer { return lhs.isRAMTransfer }
+            return false
+        }
+        var batchRAMNames: Set<String> = []
+        var filtered: [CanonEOSEventObject] = []
+        filtered.reserveCapacity(sorted.count)
+
+        for item in sorted {
+            if seenHandles.contains(item.handle) { continue }
+            let lowerName = item.filename.lowercased()
+            if item.isRAMTransfer {
+                batchRAMNames.insert(lowerName)
+                filtered.append(item)
+            } else {
+                if batchRAMNames.contains(lowerName) { continue }
+                if let seenAt = recentRAMFilenames[lowerName], now.timeIntervalSince(seenAt) < 15.0 {
+                    continue
+                }
+                filtered.append(item)
+            }
+        }
+        return filtered
     }
 
     package static func readUInt16LE(_ data: Data, at offset: Int) -> UInt16 {
@@ -492,17 +576,17 @@ private final class CanonUSBTransport: @unchecked Sendable {
         }
 
         // Read first Bulk-In transfer (64 KB aligned to USB packet size), skipping any 0-byte USB ZLP
-        // or stale 12-byte Response container left over from a prior transaction.
+        // or stale Response container (12+ bytes) left over from a prior transaction.
         var firstChunk = Data()
         var parsedFirstHeader: (length: UInt32, type: UInt16, code: UInt16, transactionID: UInt32)?
-        for _ in 0..<5 {
+        for _ in 0..<6 {
             let candidate = try readBulkChunk(pipe: inPipe, maxBytes: 65_536, timeout: timeout)
             if candidate.isEmpty {
                 continue // Skip USB 2.0 Zero-Length Packet (ZLP)
             }
             if let hdr = CanonUSBPTPCodec.parseContainerHeader(candidate) {
-                if hdr.type == 3 && hdr.transactionID != txID && candidate.count == 12 {
-                    // Discard stale 12-byte Response packet from an earlier transaction
+                if hdr.type == 3 && hdr.transactionID != txID && Int(hdr.length) == candidate.count {
+                    // Discard stale Response packet (with or without params) from an earlier transaction
                     continue
                 }
                 firstChunk = candidate
@@ -560,14 +644,16 @@ private final class CanonUSBTransport: @unchecked Sendable {
             if assembled.count > totalExpected {
                 respData.append(assembled.subdata(in: totalExpected..<assembled.count))
             }
-            for _ in 0..<4 where respData.count < 12 {
+            for _ in 0..<5 where respData.count < 12 {
                 let piece = try readBulkChunk(pipe: inPipe, maxBytes: 65_536, timeout: timeout)
                 if piece.isEmpty { continue } // Ignore 0-byte USB ZLP after 512-byte-aligned Data phase
                 respData.append(piece)
             }
         }
 
-        guard let respHeader = CanonUSBPTPCodec.parseContainerHeader(respData), respHeader.type == 3 else {
+        guard let respHeader = CanonUSBPTPCodec.parseContainerHeader(respData),
+              respHeader.type == 3,
+              respHeader.transactionID == txID || opCode == CanonPTPCode.openSession else {
             drainStaleBulkIn(pipe: inPipe)
             throw CanonUSBTransportError.invalidHeader
         }
@@ -579,19 +665,27 @@ private final class CanonUSBTransport: @unchecked Sendable {
         )
     }
 
+    private static func isPipeStalledError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        // kIOUSBPipeStalled == 0xE000404F (signed -536854449)
+        if ns.code == Int(Int32(bitPattern: 0xE000_404F)) { return true }
+        return ns.localizedDescription.localizedCaseInsensitiveContains("stall")
+    }
+
     private func drainStaleBulkIn(pipe: IOUSBHostPipe) {
-        try? pipe.clearStall()
         guard let scratch = NSMutableData(length: 65_536) else { return }
-        for _ in 0..<4 {
+        for _ in 0..<24 {
             var got = 0
             do {
-                try pipe.__sendIORequest(with: scratch, bytesTransferred: &got, completionTimeout: 0.05)
+                try pipe.__sendIORequest(with: scratch, bytesTransferred: &got, completionTimeout: 0.04)
                 if got == 0 { break }
             } catch {
+                if Self.isPipeStalledError(error) {
+                    try? pipe.clearStall()
+                }
                 break
             }
         }
-        try? pipe.clearStall()
     }
 
     private func writeBulk(pipe: IOUSBHostPipe, data: Data, timeout: TimeInterval) throws {
@@ -600,7 +694,11 @@ private final class CanonUSBTransport: @unchecked Sendable {
         do {
             try pipe.__sendIORequest(with: mutable, bytesTransferred: &transferred, completionTimeout: timeout)
         } catch {
-            try? pipe.clearStall()
+            // Only send CLEAR_FEATURE(ENDPOINT_HALT) on real USB pipe stalls, NEVER on normal timeouts
+            // (blindly calling clearStall() resets USB 2.0 DATA0/DATA1 toggle on Canon DIGIC 5+ and freezes the pipe).
+            if Self.isPipeStalledError(error) {
+                try? pipe.clearStall()
+            }
             throw CanonUSBTransportError.ioFailed(error.localizedDescription)
         }
     }
@@ -613,7 +711,9 @@ private final class CanonUSBTransport: @unchecked Sendable {
         do {
             try pipe.__sendIORequest(with: mutable, bytesTransferred: &transferred, completionTimeout: timeout)
         } catch {
-            try? pipe.clearStall()
+            if Self.isPipeStalledError(error) {
+                try? pipe.clearStall()
+            }
             throw CanonUSBTransportError.ioFailed(error.localizedDescription)
         }
         return Data(bytes: mutable.bytes, count: transferred)
@@ -733,12 +833,20 @@ package final class DirectCanonUSBPTPService {
     private struct SessionContext {
         var profile: KnownDevice
         let transport: CanonUSBTransport
-        var pollTask: Task<Void, Never>?
-        var isLiveViewActive: Bool = false
+        var sessionTask: Task<Void, Never>?
+        var wantsLiveView: Bool = false
+        var liveViewActiveOnCamera: Bool = false
+        var liveViewOnFrame: (@MainActor (CGImage) -> Void)?
+        var liveViewOnError: (@MainActor (String) -> Void)?
         var isTriggeringShutter: Bool = false
+        var postCaptureCooldownUntil: Date = .distantPast
         var fileCounter: Int = 0
         var seenHandles: Set<UInt32> = []
+        var recentRAMFilenames: [String: Date] = [:]
+        var pendingCaptures: [CanonEOSEventObject] = []
+        var cameraReportedEVFOutputDevice: UInt32?
         var activeDownloads: Int = 0
+        var downloadsSinceCapacityRefresh: Int = 0
         var lastCaptureDestIsHostRAM: Bool = false
     }
 
@@ -750,8 +858,6 @@ package final class DirectCanonUSBPTPService {
     package private(set) var controlSnapshots: [String: CameraControlSnapshot] = [:]
     package var inlineFeedbackNote: String?
 
-    private var liveViewStreamTask: Task<Void, Never>?
-    private var liveViewGeneration: Int = 0
     private var activeLiveFingerprint: String?
 
     package var onStatusChanged: ((String, DeviceConnectionStatus, Int?) -> Void)?
@@ -805,26 +911,35 @@ package final class DirectCanonUSBPTPService {
                     throw CanonUSBTransportError.ioFailed("Este modelo Canon no soporta RemoteMode PTP directo.")
                 }
                 _ = try await transport.execute(opCode: CanonPTPCode.eosSetEventMode, params: [1])
-                // Ensure camera physical dials, menus, and flash controls stay unlocked while tethered.
-                // Do NOT touch EVFMode (0xD1B1) or EVFOutputDevice (0xD1B0) on connect so the camera's LCD and Video mode remain 100% untouched until Live View is explicitly started.
+                // Unlock camera UI so dials, menus, Q-screen, and hot-shoe flash stay 100% responsive.
+                // NEVER touch EVFOutputDevice (0xD1B0) or EVFMode (0xD1B1) on connect:
+                // leaving 0xD1B0 = 0 (mirror DOWN) keeps optical viewfinder and external hot-shoe flashes working natively.
                 _ = try? await transport.execute(opCode: CanonPTPCode.eosResetUILock)
-                let stroboEnable = CanonUSBPTPCodec.buildSetPropUInt32Payload(propCode: CanonPTPCode.propStroboFiring, value: 0)
-                _ = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: stroboEnable)
 
-                // Read boot property snapshots from eosGetEvent first so we know current/supported CaptureDestination (SD vs RAM)
+                // Drain boot property snapshots from eosGetEvent (matches libgphoto2 camera_prepare_canon_eos_capture)
                 var snapshot = CameraControlSnapshot(
                     deviceName: profile.alias,
                     isDemoMode: false,
+                    isMirrorDownOpticalFlashMode: true,
                     flashAccessory: .externalHotShoe,
                     keepOriginalsOnSD: profile.keepOriginalsOnDevice
                 )
-                if let bootRes1 = try? await transport.execute(opCode: CanonPTPCode.eosGetEvent), !bootRes1.dataPayload.isEmpty {
-                    CanonEOSPropertyParser.applyEvents(from: bootRes1.dataPayload, into: &snapshot)
+                var bootReportedEVF: UInt32?
+                for attempt in 0..<3 {
+                    if attempt > 0 { try? await Task.sleep(for: .milliseconds(50)) }
+                    if let bootRes = try? await transport.execute(opCode: CanonPTPCode.eosGetEvent), !bootRes.dataPayload.isEmpty {
+                        CanonEOSPropertyParser.applyEvents(from: bootRes.dataPayload, into: &snapshot)
+                        if let evfVal = CanonUSBPTPCodec.extractEVFOutputDeviceChange(from: bootRes.dataPayload) {
+                            bootReportedEVF = evfVal
+                        }
+                    }
                 }
-                try? await Task.sleep(for: .milliseconds(50))
-                if let bootRes2 = try? await transport.execute(opCode: CanonPTPCode.eosGetEvent), !bootRes2.dataPayload.isEmpty {
-                    CanonEOSPropertyParser.applyEvents(from: bootRes2.dataPayload, into: &snapshot)
+                // If the camera was left stuck in mirror-up EVF mode (e.g. after a crash or previous session),
+                // drop the mirror cleanly back to 0xD1B0 = 0 so optical viewfinder & external hot-shoe flash work immediately.
+                if let bootReportedEVF, bootReportedEVF != CanonPTPCode.evfOutputOffMirrorDown {
+                    await self.dropMirrorToOpticalViewfinder(transport: transport)
                 }
+                snapshot.isMirrorDownOpticalFlashMode = true
                 snapshot.keepOriginalsOnSD = profile.keepOriginalsOnDevice
 
                 guard var activeCtx = self.sessions[fp] else {
@@ -836,15 +951,11 @@ package final class DirectCanonUSBPTPService {
                 self.controlSnapshots[fp] = snapshot
                 self.inlineFeedbackNote = nil
 
-                // Apply CaptureDestination based on keepOriginalsOnDevice using detected SD value
+                // Apply CaptureDestination (`Compu + SD` = 0x06/0x05 or `Solo Compu` = 0x04) + PCHDDCapacity
                 await self.applyCaptureDestination(transport: transport, keepOriginalsOnDevice: profile.keepOriginalsOnDevice, fingerprint: fp)
 
-                // Route EVF to the camera's own TFT LCD (0xD1B0 = 1) with settle delay & busy retry when PhotoPic Live View is OFF
-                // so the photographer can frame directly on the camera screen while tethered shots stream immediately to the Mac.
-                await self.activateCameraTFTScreen(transport: transport)
-
                 self.onStatusChanged?(fp, .connectedReady, snapshot.batteryPercent)
-                self.startEventPollLoop(for: fp)
+                self.startUnifiedSessionLoop(for: fp)
             } catch {
                 self.logger.error("Direct Canon openSession failed: \(error.localizedDescription, privacy: .public)")
                 transport.close()
@@ -857,18 +968,24 @@ package final class DirectCanonUSBPTPService {
 
     package func closeSession(for fingerprint: String, emitStatus: Bool = true) {
         if activeLiveFingerprint == fingerprint {
-            stopLiveView()
+            isDirectLiveViewStreaming = false
+            directLiveViewFPS = 0
+            directLiveViewStatusNote = nil
+            activeLiveFingerprint = nil
         }
         controlSnapshots.removeValue(forKey: fingerprint)
         guard let ctx = sessions.removeValue(forKey: fingerprint) else { return }
-        ctx.pollTask?.cancel()
+        ctx.sessionTask?.cancel()
         let transport = ctx.transport
-        let wasLiveView = ctx.isLiveViewActive
+        let wasLiveView = ctx.liveViewActiveOnCamera || ctx.wantsLiveView
         Task.detached(priority: .userInitiated) {
             if wasLiveView {
-                // Restore output routing back to camera internal TFT LCD (1) before releasing session
-                let outTFT = CanonUSBPTPCodec.buildSetPropUInt32Payload(propCode: CanonPTPCode.propEVFOutputDevice, value: 1)
-                _ = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: outTFT, timeout: 1.5)
+                // Drop mirror cleanly back to optical viewfinder (0xD1B0 = 0 = Off), NEVER 1 (TFT mirror-up)
+                let outOff = CanonUSBPTPCodec.buildSetPropUInt32Payload(
+                    propCode: CanonPTPCode.propEVFOutputDevice,
+                    value: CanonPTPCode.evfOutputOffMirrorDown
+                )
+                _ = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: outOff, timeout: 1.5)
             }
             _ = try? await transport.execute(opCode: CanonPTPCode.eosResetUILock, timeout: 1.5)
             _ = try? await transport.execute(opCode: CanonPTPCode.eosSetEventMode, params: [0], timeout: 1.5)
@@ -947,36 +1064,38 @@ package final class DirectCanonUSBPTPService {
         controlSnapshots[fingerprint]?.flashAccessory = accessory
         switch accessory {
         case .externalHotShoe:
-            // Strictly safe: disables Silent LV block (0xD129=0) and enables firing (0xD1DC=0), never touching 0x9131 popup.
-            _ = await setCameraProperty(for: fingerprint, property: .silentShutter, rawValue: 0)
-            _ = await setCameraProperty(for: fingerprint, property: .stroboFiring, rawValue: 0)
+            // Only attempt SilentShutter (0xD129 = 0) if the camera actually advertises it as writable;
+            // NEVER write read-only 0xD1DC (StroboFiring) and NEVER invoke 0x9131 built-in flash popup.
+            if controlSnapshots[fingerprint]?.controls[.silentShutter]?.isWritable == true {
+                _ = await setCameraProperty(for: fingerprint, property: .silentShutter, rawValue: 0)
+            }
             inlineFeedbackNote = "Flash Externo (Zapata) activo: el flash interno permanecerá cerrado y protegido."
         case .disabled:
-            _ = await setCameraProperty(for: fingerprint, property: .stroboFiring, rawValue: 1)
+            if controlSnapshots[fingerprint]?.controls[.stroboFiring]?.isWritable == true {
+                _ = await setCameraProperty(for: fingerprint, property: .stroboFiring, rawValue: 1)
+            }
             inlineFeedbackNote = "Disparo de flash desactivado en cámara."
         case .builtinPopup:
-            _ = await setCameraProperty(for: fingerprint, property: .stroboFiring, rawValue: 0)
             inlineFeedbackNote = "Modo Flash Interno listo (solo usá el botón manual si la zapata superior está libre)."
         }
     }
 
     package func engageOpticalHotShoeFlashMode(for fingerprint: String) async {
-        stopLiveView()
+        // Stop Live View cleanly FIRST (awaited inside the unified session loop, zero racing tasks!)
+        await stopLiveViewAndWait(for: fingerprint)
         if let ctx = sessions[fingerprint] {
             let transport = ctx.transport
-            let outMirrorDown = CanonUSBPTPCodec.buildSetPropUInt32Payload(propCode: CanonPTPCode.propEVFOutputDevice, value: 0)
-            _ = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: outMirrorDown, timeout: 1.5)
-            let silentOff = CanonEOSPropertyParser.buildSetPropertyPayload(property: .silentShutter, rawValue: 0)
-            _ = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: silentOff, timeout: 2.0)
-            let stroboOn = CanonEOSPropertyParser.buildSetPropertyPayload(property: .stroboFiring, rawValue: 0)
-            _ = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: stroboOn, timeout: 2.0)
+            await dropMirrorToOpticalViewfinder(transport: transport)
+            if controlSnapshots[fingerprint]?.controls[.silentShutter]?.isWritable == true {
+                let silentOff = CanonEOSPropertyParser.buildSetPropertyPayload(property: .silentShutter, rawValue: 0)
+                _ = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: silentOff, timeout: 2.0)
+            }
             _ = try? await transport.execute(opCode: CanonPTPCode.eosResetUILock, timeout: 1.5)
         }
         controlSnapshots[fingerprint]?.applyDemoChange(property: .silentShutter, rawValue: 0)
-        controlSnapshots[fingerprint]?.applyDemoChange(property: .stroboFiring, rawValue: 0)
         controlSnapshots[fingerprint]?.flashAccessory = .externalHotShoe
         controlSnapshots[fingerprint]?.isMirrorDownOpticalFlashMode = true
-        inlineFeedbackNote = "Espejo abajo · Flash de Zapata listo: dispará desde la cámara o aquí; tus fotos siguen llegando al Mac."
+        inlineFeedbackNote = "Espejo abajo (0xD1B0=0) · Flash de Zapata listo: dispará desde la cámara o aquí; tus fotos siguen llegando al Mac."
     }
 
     package func triggerAutofocus(for fingerprint: String, cancel: Bool = false) async -> Bool {
@@ -1056,210 +1175,216 @@ package final class DirectCanonUSBPTPService {
         guard let ctx = sessions[fingerprint] else { return false }
         let transport = ctx.transport
         sessions[fingerprint]?.isTriggeringShutter = true
+        // Pause EVF polling until the unified session loop polls 0x9116 and downloads the captured photo.
+        sessions[fingerprint]?.postCaptureCooldownUntil = Date().addingTimeInterval(1.4)
         defer {
             sessions[fingerprint]?.isTriggeringShutter = false
+            sessions[fingerprint]?.postCaptureCooldownUntil = Date().addingTimeInterval(1.2)
         }
 
-        // In Manual Focus (MF), trigger immediate release without AF lock wait so dark-studio shots never stall.
-        let isManualFocus = controlSnapshots[fingerprint]?.controls[.focusMode]?.currentValue == 3
-        do {
-            if isManualFocus {
-                let immediatePress = try await transport.execute(opCode: CanonPTPCode.eosRemoteReleaseOn, params: [3, 0], timeout: 10.0)
-                if immediatePress.responseCode == CanonPTPCode.responseOK {
-                    try? await Task.sleep(for: .milliseconds(80))
-                    _ = try? await transport.execute(opCode: CanonPTPCode.eosRemoteReleaseOff, params: [3], timeout: 5.0)
-                    return true
-                }
-            }
+        // Refresh PC HDD capacity if camera's RAM shot counter is getting low (mirrors libgphoto2 library.c:6295).
+        if ctx.lastCaptureDestIsHostRAM, (controlSnapshots[fingerprint]?.availableShots ?? 999) < 100 {
+            _ = try? await transport.execute(
+                opCode: CanonPTPCode.eosPCHDDCapacity,
+                params: [0x0FFF_FFFF, 0x0000_1000, 0x0000_0001],
+                timeout: 3.0
+            )
+        }
 
-            // Modern Canon EOS (70D, 80D, R-series) uses RemoteReleaseOn(1/2) + RemoteReleaseOff(2/1)
-            let halfPress = try await transport.execute(opCode: CanonPTPCode.eosRemoteReleaseOn, params: [1, 0], timeout: 8.0)
+        // Drain pending camera events through ingestEventPayload (NEVER discard 0x9116 data or 0xC186 handles are lost!).
+        if let preEv = try? await transport.execute(opCode: CanonPTPCode.eosGetEvent, timeout: 3.0), !preEv.dataPayload.isEmpty {
+            await ingestEventPayload(preEv.dataPayload, transport: transport, for: fingerprint)
+        }
+
+        let isManualFocus = controlSnapshots[fingerprint]?.controls[.focusMode]?.currentValue == 3
+        // Second parameter of RemoteReleaseOn: 0 = AF enabled, 1 = AF disabled (immediate shutter without AF hang).
+        let afParam: UInt32 = isManualFocus ? 1 : 0
+
+        var didHalfPress = false
+        var didFullPress = false
+        do {
+            let halfPress = try await transport.execute(
+                opCode: CanonPTPCode.eosRemoteReleaseOn,
+                params: [1, afParam],
+                timeout: 8.0
+            )
             if halfPress.responseCode == CanonPTPCode.responseOperationNotSupported {
                 let capRes = try await transport.execute(opCode: CanonPTPCode.eosCapture, timeout: 10.0)
                 return capRes.responseCode == CanonPTPCode.responseOK
             }
-            try? await Task.sleep(for: .milliseconds(160))
-            let fullPress = try await transport.execute(opCode: CanonPTPCode.eosRemoteReleaseOn, params: [2, 0], timeout: 10.0)
-            try? await Task.sleep(for: .milliseconds(80))
+            didHalfPress = (halfPress.responseCode == CanonPTPCode.responseOK)
+
+            // Poll events briefly for AF lock (up to 350ms in AF, 70ms in MF) matching libgphoto2.
+            let waitMs = isManualFocus ? 70 : 350
+            try? await Task.sleep(for: .milliseconds(waitMs))
+            if let afEv = try? await transport.execute(opCode: CanonPTPCode.eosGetEvent, timeout: 3.0), !afEv.dataPayload.isEmpty {
+                await ingestEventPayload(afEv.dataPayload, transport: transport, for: fingerprint)
+            }
+
+            var fullPress = try await transport.execute(
+                opCode: CanonPTPCode.eosRemoteReleaseOn,
+                params: [2, afParam],
+                timeout: 10.0
+            )
+            // If AF-locked full press returned Busy/AF-fail, retry once with AF-disabled (param2 = 1) so studio shots fire cleanly.
+            if fullPress.responseCode != CanonPTPCode.responseOK && afParam == 0 {
+                fullPress = try await transport.execute(
+                    opCode: CanonPTPCode.eosRemoteReleaseOn,
+                    params: [2, 1],
+                    timeout: 10.0
+                )
+            }
+            didFullPress = (fullPress.responseCode == CanonPTPCode.responseOK)
+
+            try? await Task.sleep(for: .milliseconds(60))
             let fullRelease = try await transport.execute(opCode: CanonPTPCode.eosRemoteReleaseOff, params: [2], timeout: 5.0)
+            didFullPress = false
+            // CRITICAL: Preserve any 0xC186/0xC181 capture events that arrive right after RemoteReleaseOff(2)!
+            if let postEv = try? await transport.execute(opCode: CanonPTPCode.eosGetEvent, timeout: 3.0), !postEv.dataPayload.isEmpty {
+                await ingestEventPayload(postEv.dataPayload, transport: transport, for: fingerprint)
+            }
             _ = try? await transport.execute(opCode: CanonPTPCode.eosRemoteReleaseOff, params: [1], timeout: 5.0)
+            didHalfPress = false
             return fullPress.responseCode == CanonPTPCode.responseOK || fullRelease.responseCode == CanonPTPCode.responseOK
         } catch {
-            _ = try? await transport.execute(opCode: CanonPTPCode.eosRemoteReleaseOff, params: [3], timeout: 2.0)
-            _ = try? await transport.execute(opCode: CanonPTPCode.eosRemoteReleaseOff, params: [2], timeout: 2.0)
-            _ = try? await transport.execute(opCode: CanonPTPCode.eosRemoteReleaseOff, params: [1], timeout: 2.0)
+            // Always release virtual shutter buttons so Canon 70D physical buttons/menus NEVER stay locked!
+            if didFullPress {
+                _ = try? await transport.execute(opCode: CanonPTPCode.eosRemoteReleaseOff, params: [2], timeout: 2.0)
+            }
+            if didHalfPress {
+                _ = try? await transport.execute(opCode: CanonPTPCode.eosRemoteReleaseOff, params: [1], timeout: 2.0)
+            }
             onCaptureError?(fingerprint, error.localizedDescription)
             return false
         }
     }
 
-    // MARK: - Direct USB Live View (Zero ImageCaptureCore Interference)
+    // MARK: - Direct USB Live View (Unified Single-Loop State Machine — Zero USB Contention)
 
     package func startLiveView(
         for fingerprint: String,
         onFrame: @escaping @MainActor (CGImage) -> Void,
         onError: @escaping @MainActor (String) -> Void
     ) {
-        // Cancel any previous stream cleanly WITHOUT launching a racing disableLiveViewOnCamera Task
-        // on the same camera (which previously turned EVF back OFF right after reopening).
-        liveViewGeneration &+= 1
-        let myGeneration = liveViewGeneration
-        liveViewStreamTask?.cancel()
-        liveViewStreamTask = nil
-
-        if let prevFP = activeLiveFingerprint, prevFP != fingerprint, let prevTransport = sessions[prevFP]?.transport {
-            Task { @MainActor [weak self] in
-                await self?.disableLiveViewOnCamera(transport: prevTransport)
-            }
+        if let prevFP = activeLiveFingerprint, prevFP != fingerprint {
+            sessions[prevFP]?.wantsLiveView = false
+            sessions[prevFP]?.liveViewOnFrame = nil
+            sessions[prevFP]?.liveViewOnError = nil
         }
 
-        guard let ctx = sessions[fingerprint] else {
+        guard var ctx = sessions[fingerprint] else {
             isDirectLiveViewStreaming = false
             activeLiveFingerprint = nil
             onError("La cámara Canon aún no tiene sesión USB abierta.")
             return
         }
 
-        let transport = ctx.transport
+        ctx.wantsLiveView = true
+        ctx.liveViewOnFrame = onFrame
+        ctx.liveViewOnError = onError
+        sessions[fingerprint] = ctx
+
         activeLiveFingerprint = fingerprint
         isDirectLiveViewStreaming = true
-        sessions[fingerprint]?.isLiveViewActive = true
         controlSnapshots[fingerprint]?.isMirrorDownOpticalFlashMode = false
-        directLiveViewStatusNote = "Activando espejo y visor USB directo en \(ctx.profile.alias)..."
-
-        liveViewStreamTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                // Brief settle window so any cancelled in-flight bulk transfer clears cleanly before re-enabling EVF.
-                try? await Task.sleep(for: .milliseconds(80))
-                guard !Task.isCancelled, self.liveViewGeneration == myGeneration else { return }
-
-                // Respect the user's selected flash mode (never silently re-enable firing if user chose Sin Flash).
-                let currentAccessory = self.controlSnapshots[fingerprint]?.flashAccessory ?? .externalHotShoe
-                if currentAccessory != .disabled {
-                    let silentOff = CanonUSBPTPCodec.buildSetPropUInt32Payload(propCode: CanonPTPCode.propSilentShutterSetting, value: 0)
-                    _ = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: silentOff)
-                    let stroboEnable = CanonUSBPTPCodec.buildSetPropUInt32Payload(propCode: CanonPTPCode.propStroboFiring, value: 0)
-                    _ = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: stroboEnable)
-                }
-
-                let activated = try await self.enableLiveViewOnCamera(transport: transport)
-                guard activated else {
-                    throw CanonUSBTransportError.ioFailed("La cámara rechazó iniciar Live View (revisá que no tenga el menú abierto en pantalla).")
-                }
-
-                self.directLiveViewStatusNote = "Visor PTP USB directo · \(ctx.profile.alias)"
-                var consecutiveBusy = 0
-                var didAttemptAutoReattach = false
-                var frames = 0
-                var windowStart = Date()
-
-                while !Task.isCancelled && self.isDirectLiveViewStreaming && self.liveViewGeneration == myGeneration {
-                    // Pause EVF polling while triggering shutter OR downloading a captured RAW/JPG so
-                    // 0x9153 never collides with GetPartialObject chunks on Canon DIGIC USB bulk pipes.
-                    let liveCtx = self.sessions[fingerprint]
-                    if liveCtx?.isTriggeringShutter == true || (liveCtx?.activeDownloads ?? 0) > 0 {
-                        consecutiveBusy = 0
-                        didAttemptAutoReattach = false
-                        try? await Task.sleep(for: .milliseconds(80))
-                        continue
-                    }
-
-                    let frameRes = try await transport.execute(
-                        opCode: CanonPTPCode.eosGetViewFinderData,
-                        params: [0x0020_0000],
-                        timeout: 4.0
-                    )
-
-                    if frameRes.responseCode == CanonPTPCode.responseDeviceBusy || frameRes.responseCode == CanonPTPCode.responseCanonNotReady || frameRes.dataPayload.isEmpty {
-                        consecutiveBusy += 1
-                        // After a shot (especially in continuous/burst drive on 70D), Canon may pause EVF briefly;
-                        // silently re-assert EVFOutputDevice once before giving up.
-                        if consecutiveBusy == 15 && !didAttemptAutoReattach {
-                            didAttemptAutoReattach = true
-                            _ = try? await self.enableLiveViewOnCamera(transport: transport)
-                        }
-                        if consecutiveBusy > 90 {
-                            onError("El visor Live View se detuvo (la cámara cerró el espejo o entró en reposo).")
-                            break
-                        }
-                        try? await Task.sleep(for: .milliseconds(90))
-                        continue
-                    }
-
-                    if let jpeg = PTPLiveViewService.extractEmbeddedJPEG(from: frameRes.dataPayload),
-                       let src = CGImageSourceCreateWithData(jpeg as CFData, nil),
-                       let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) {
-                        consecutiveBusy = 0
-                        didAttemptAutoReattach = false
-                        frames += 1
-                        let dt = Date().timeIntervalSince(windowStart)
-                        if dt >= 1.0 {
-                            self.directLiveViewFPS = Int(Double(frames) / dt)
-                            frames = 0
-                            windowStart = Date()
-                        }
-                        onFrame(cg)
-                    }
-                    try? await Task.sleep(for: .milliseconds(45))
-                }
-            } catch {
-                if !Task.isCancelled && self.liveViewGeneration == myGeneration {
-                    self.directLiveViewStatusNote = error.localizedDescription
-                    onError(error.localizedDescription)
-                }
-            }
-
-            // Only tear down Live View on camera if no newer startLiveView generation has taken over!
-            if self.liveViewGeneration == myGeneration {
-                await self.disableLiveViewOnCamera(transport: transport)
-                self.sessions[fingerprint]?.isLiveViewActive = false
-                self.isDirectLiveViewStreaming = false
-                self.directLiveViewFPS = 0
-                if self.activeLiveFingerprint == fingerprint {
-                    self.activeLiveFingerprint = nil
-                }
-            }
-        }
+        directLiveViewStatusNote = "Activando visor USB directo en \(ctx.profile.alias)..."
     }
 
     package func stopLiveView() {
         let fp = activeLiveFingerprint
-        liveViewGeneration &+= 1
-        let stopGeneration = liveViewGeneration
-        liveViewStreamTask?.cancel()
-        liveViewStreamTask = nil
         isDirectLiveViewStreaming = false
         directLiveViewFPS = 0
         directLiveViewStatusNote = nil
         activeLiveFingerprint = nil
-        if let fp {
-            sessions[fp]?.isLiveViewActive = false
-        }
-
-        if let fp, let transport = sessions[fp]?.transport {
-            Task { @MainActor [weak self] in
-                guard let self, self.liveViewGeneration == stopGeneration else { return }
-                await self.disableLiveViewOnCamera(transport: transport)
-            }
+        if let fp, var ctx = sessions[fp] {
+            ctx.wantsLiveView = false
+            ctx.liveViewOnFrame = nil
+            ctx.liveViewOnError = nil
+            sessions[fp] = ctx
         }
     }
 
-    private func enableLiveViewOnCamera(transport: CanonUSBTransport) async throws -> Bool {
+    /// Cleanly signals the unified loop to stop Live View and waits until `0xD1B0 = 0` (mirror DOWN) has completed.
+    package func stopLiveViewAndWait(for fingerprint: String) async {
+        if activeLiveFingerprint == fingerprint {
+            isDirectLiveViewStreaming = false
+            directLiveViewFPS = 0
+            directLiveViewStatusNote = nil
+            activeLiveFingerprint = nil
+        }
+        if var ctx = sessions[fingerprint] {
+            ctx.wantsLiveView = false
+            ctx.liveViewOnFrame = nil
+            ctx.liveViewOnError = nil
+            sessions[fingerprint] = ctx
+        }
+        // Wait up to 1.5s for the unified session loop to finish any in-flight command and drop the mirror cleanly.
+        for _ in 0..<30 {
+            guard let ctx = sessions[fingerprint] else { break }
+            if !ctx.liveViewActiveOnCamera { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private func enableLiveViewOnCamera(transport: CanonUSBTransport, fingerprint: String) async throws -> Bool {
+        // Only disable Silent LV via 0xD129 if camera reports it writable & non-zero; never touch read-only 0xD1DC.
+        if controlSnapshots[fingerprint]?.controls[.silentShutter]?.isWritable == true,
+           controlSnapshots[fingerprint]?.silentShutterValue != 0 {
+            let silentOff = CanonUSBPTPCodec.buildSetPropUInt32Payload(propCode: CanonPTPCode.propSilentShutterSetting, value: 0)
+            _ = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: silentOff, timeout: 2.0)
+        }
+
         let evfPayload = CanonUSBPTPCodec.buildSetPropUInt32Payload(propCode: CanonPTPCode.propEVFMode, value: 1)
-        let evfModeRes = try await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: evfPayload)
+        let evfModeRes = try await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: evfPayload, timeout: 3.0)
         try? await Task.sleep(for: .milliseconds(150))
 
-        // In PhotoPic Live View, route EVF to PC-only (0xD1B0 = 2) so the camera's physical LCD turns off
-        // and only the Mac displays the live stream (falls back to 3 if a body requires TFT+PC).
-        let outPayload2 = CanonUSBPTPCodec.buildSetPropUInt32Payload(propCode: CanonPTPCode.propEVFOutputDevice, value: 2)
-        var outRes = try await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: outPayload2)
+        // Route Live View to PC (0xD1B0 = 2); fall back to TFT+PC (3) only if a body rejects 2.
+        let outPayload2 = CanonUSBPTPCodec.buildSetPropUInt32Payload(
+            propCode: CanonPTPCode.propEVFOutputDevice,
+            value: CanonPTPCode.evfOutputPC
+        )
+        var outRes = try await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: outPayload2, timeout: 3.0)
         if outRes.responseCode != CanonPTPCode.responseOK {
-            let outPayload3 = CanonUSBPTPCodec.buildSetPropUInt32Payload(propCode: CanonPTPCode.propEVFOutputDevice, value: 3)
-            outRes = try await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: outPayload3)
+            let outPayload3 = CanonUSBPTPCodec.buildSetPropUInt32Payload(
+                propCode: CanonPTPCode.propEVFOutputDevice,
+                value: CanonPTPCode.evfOutputTFTAndPC
+            )
+            outRes = try await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: outPayload3, timeout: 3.0)
         }
-        _ = try? await transport.execute(opCode: CanonPTPCode.eosResetUILock)
+        try? await Task.sleep(for: .milliseconds(150))
+        _ = try? await transport.execute(opCode: CanonPTPCode.eosResetUILock, timeout: 2.0)
+        if let lvEv = try? await transport.execute(opCode: CanonPTPCode.eosGetEvent, timeout: 3.0), !lvEv.dataPayload.isEmpty {
+            await ingestEventPayload(lvEv.dataPayload, transport: transport, for: fingerprint)
+        }
         return evfModeRes.responseCode == CanonPTPCode.responseOK || outRes.responseCode == CanonPTPCode.responseOK
+    }
+
+    private func dropMirrorToOpticalViewfinder(transport: CanonUSBTransport) async {
+        // 0xD1B0 = 0 (Off): drops reflex mirror DOWN back to normal optical viewfinder & hot-shoe flash mode.
+        // Never sets 0xD1B1 = 0 so the camera's own physical Live View button stays enabled.
+        let outOff = CanonUSBPTPCodec.buildSetPropUInt32Payload(
+            propCode: CanonPTPCode.propEVFOutputDevice,
+            value: CanonPTPCode.evfOutputOffMirrorDown
+        )
+        if var res = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: outOff, timeout: 2.5) {
+            for backoff in [120, 220] where res.responseCode == CanonPTPCode.responseDeviceBusy || res.responseCode == CanonPTPCode.responseCanonNotReady {
+                try? await Task.sleep(for: .milliseconds(backoff))
+                if let retry = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: outOff, timeout: 2.5) {
+                    res = retry
+                }
+            }
+        }
+        _ = try? await transport.execute(opCode: CanonPTPCode.eosResetUILock, timeout: 2.0)
+    }
+
+    nonisolated private static func decodeLiveViewCGImage(from payload: Data) async -> CGImage? {
+        await Task.detached(priority: .userInitiated) {
+            guard let jpeg = CanonUSBPTPCodec.extractLiveViewJPEG(from: payload),
+                  let src = CGImageSourceCreateWithData(jpeg as CFData, nil) else {
+                return nil
+            }
+            return CGImageSourceCreateImageAtIndex(src, 0, nil)
+        }.value
     }
 
     // MARK: - Private Event Poll & Download Pipeline
@@ -1344,94 +1469,247 @@ package final class DirectCanonUSBPTPService {
         }
     }
 
-    private func activateCameraTFTScreen(transport: CanonUSBTransport) async {
-        try? await Task.sleep(for: .milliseconds(120))
-        let evfPayload = CanonUSBPTPCodec.buildSetPropUInt32Payload(propCode: CanonPTPCode.propEVFMode, value: 1)
-        if var modeRes = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: evfPayload, timeout: 2.0) {
-            for backoff in [120, 200] where modeRes.responseCode == CanonPTPCode.responseDeviceBusy || modeRes.responseCode == CanonPTPCode.responseCanonNotReady {
-                try? await Task.sleep(for: .milliseconds(backoff))
-                if let retry = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: evfPayload, timeout: 2.0) {
-                    modeRes = retry
-                }
+    /// Parses EVERY post-boot `0x9116` (`eosGetEvent`) payload so `0xC186` RAM handles are NEVER dropped on the floor.
+    private func ingestEventPayload(_ payload: Data, transport: CanonUSBTransport, for fingerprint: String) async {
+        guard var latestCtx = sessions[fingerprint] else { return }
+
+        let rawEvents = CanonUSBPTPCodec.parseEOSCaptureEvents(
+            from: payload,
+            fallbackCounter: &latestCtx.fileCounter
+        )
+        if !rawEvents.isEmpty {
+            latestCtx.pendingCaptures.append(contentsOf: rawEvents)
+        }
+        if let evfVal = CanonUSBPTPCodec.extractEVFOutputDeviceChange(from: payload) {
+            latestCtx.cameraReportedEVFOutputDevice = evfVal
+        }
+        let now = Date()
+        latestCtx.recentRAMFilenames = latestCtx.recentRAMFilenames.filter { now.timeIntervalSince($0.value) < 30.0 }
+        sessions[fingerprint] = latestCtx
+
+        var snap = controlSnapshots[fingerprint] ?? CameraControlSnapshot(
+            deviceName: latestCtx.profile.alias,
+            isDemoMode: false,
+            keepOriginalsOnSD: latestCtx.profile.keepOriginalsOnDevice
+        )
+        let previousBattery = snap.batteryPercent
+        if CanonEOSPropertyParser.applyEvents(from: payload, into: &snap) {
+            snap.keepOriginalsOnSD = latestCtx.profile.keepOriginalsOnDevice
+            controlSnapshots[fingerprint] = snap
+            if let updatedBattery = snap.batteryPercent, updatedBattery != previousBattery {
+                let status: DeviceConnectionStatus = latestCtx.activeDownloads > 0
+                    ? .capturing(activeDownloads: latestCtx.activeDownloads)
+                    : .connectedReady
+                onStatusChanged?(fingerprint, status, updatedBattery)
+            }
+            if latestCtx.lastCaptureDestIsHostRAM, let avail = snap.availableShots, avail < 100 {
+                _ = try? await transport.execute(
+                    opCode: CanonPTPCode.eosPCHDDCapacity,
+                    params: [0x0FFF_FFFF, 0x0000_1000, 0x0000_0001],
+                    timeout: 3.0
+                )
             }
         }
-        try? await Task.sleep(for: .milliseconds(150))
-        let outTFT = CanonUSBPTPCodec.buildSetPropUInt32Payload(propCode: CanonPTPCode.propEVFOutputDevice, value: 1)
-        if var outRes = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: outTFT, timeout: 2.0) {
-            for backoff in [120, 200] where outRes.responseCode == CanonPTPCode.responseDeviceBusy || outRes.responseCode == CanonPTPCode.responseCanonNotReady {
-                try? await Task.sleep(for: .milliseconds(backoff))
-                if let retry = try? await transport.execute(opCode: CanonPTPCode.eosSetDevicePropValueEx, outPayload: outTFT, timeout: 2.0) {
-                    outRes = retry
-                }
-            }
-        }
-        _ = try? await transport.execute(opCode: CanonPTPCode.eosResetUILock, timeout: 1.5)
     }
 
-    private func disableLiveViewOnCamera(transport: CanonUSBTransport) async {
-        // Restore EVFOutputDevice back to camera's internal TFT LCD (1) with settle delay & busy retry
-        // so the rear screen comes back on for framing on the camera body, and never disable EVFMode (0xD1B1 = 0).
-        await activateCameraTFTScreen(transport: transport)
-    }
+    /// Single unified USB loop per camera:
+    /// 0) Yields completely while `triggerRemoteShutter` owns the shutter sequence.
+    /// 1) Manages Live View enable/disable transitions without races.
+    /// 2) ALWAYS polls `0x9116` (`eosGetEvent`) FIRST and drains every pending capture (`0xC186` / `0xC181`).
+    /// 3) ONLY fetches ONE `0x9153` (`eosGetViewFinderData`) frame when no shutter, download, or cooldown is active.
+    private func startUnifiedSessionLoop(for fingerprint: String) {
+        sessions[fingerprint]?.sessionTask?.cancel()
+        sessions[fingerprint]?.sessionTask = Task { @MainActor [weak self] in
+            var consecutiveEventErrors = 0
+            var consecutiveEVFBusy = 0
+            var didAttemptEVFReattach = false
+            var fpsFrames = 0
+            var fpsWindowStart = Date()
 
-    private func startEventPollLoop(for fingerprint: String) {
-        sessions[fingerprint]?.pollTask?.cancel()
-        sessions[fingerprint]?.pollTask = Task { @MainActor [weak self] in
-            var consecutiveErrors = 0
             while !Task.isCancelled {
                 guard let self, let ctx = self.sessions[fingerprint] else { break }
-                do {
-                    let eventRes = try await ctx.transport.execute(opCode: CanonPTPCode.eosGetEvent, timeout: 10.0)
-                    consecutiveErrors = 0
-                    if !eventRes.dataPayload.isEmpty, var latestCtx = self.sessions[fingerprint] {
-                        let events = CanonUSBPTPCodec.parseEOSCaptureEvents(
-                            from: eventRes.dataPayload,
-                            fallbackCounter: &latestCtx.fileCounter
-                        )
-                        self.sessions[fingerprint] = latestCtx
-                        var snap = self.controlSnapshots[fingerprint] ?? CameraControlSnapshot(
-                            deviceName: latestCtx.profile.alias,
-                            isDemoMode: false,
-                            keepOriginalsOnSD: latestCtx.profile.keepOriginalsOnDevice
-                        )
-                        let previousBattery = snap.batteryPercent
-                        if CanonEOSPropertyParser.applyEvents(from: eventRes.dataPayload, into: &snap) {
-                            snap.keepOriginalsOnSD = latestCtx.profile.keepOriginalsOnDevice
-                            self.controlSnapshots[fingerprint] = snap
-                            if let updatedBattery = snap.batteryPercent, updatedBattery != previousBattery {
-                                let status: DeviceConnectionStatus = latestCtx.activeDownloads > 0
-                                    ? .capturing(activeDownloads: latestCtx.activeDownloads)
-                                    : .connectedReady
-                                self.onStatusChanged?(fingerprint, status, updatedBattery)
-                            }
+                let transport = ctx.transport
+
+                // Step 0: Never contend with triggerRemoteShutter while virtual shutter buttons are pressed.
+                if ctx.isTriggeringShutter {
+                    try? await Task.sleep(for: .milliseconds(45))
+                    continue
+                }
+
+                // Step A: Handle Live View state transitions cleanly inside the single loop (zero races!)
+                if ctx.wantsLiveView && !ctx.liveViewActiveOnCamera && ctx.pendingCaptures.isEmpty && Date() >= ctx.postCaptureCooldownUntil {
+                    do {
+                        let activated = try await self.enableLiveViewOnCamera(transport: transport, fingerprint: fingerprint)
+                        if activated {
+                            self.sessions[fingerprint]?.liveViewActiveOnCamera = true
+                            self.sessions[fingerprint]?.cameraReportedEVFOutputDevice = CanonPTPCode.evfOutputPC
+                            self.directLiveViewStatusNote = "Visor PTP USB directo · \(ctx.profile.alias)"
+                            consecutiveEVFBusy = 0
+                            didAttemptEVFReattach = false
+                            fpsFrames = 0
+                            fpsWindowStart = Date()
+                        } else {
+                            self.sessions[fingerprint]?.wantsLiveView = false
+                            self.isDirectLiveViewStreaming = false
+                            self.directLiveViewStatusNote = "La cámara rechazó iniciar Live View (cerrá cualquier menú en la cámara)."
+                            ctx.liveViewOnError?("La cámara rechazó iniciar Live View (revisá que no tenga el menú abierto en pantalla).")
                         }
-                        for item in events {
-                            if self.sessions[fingerprint]?.seenHandles.contains(item.handle) == true {
-                                continue
+                    } catch {
+                        if Task.isCancelled { break }
+                        self.sessions[fingerprint]?.wantsLiveView = false
+                        self.isDirectLiveViewStreaming = false
+                        self.directLiveViewStatusNote = error.localizedDescription
+                        ctx.liveViewOnError?(error.localizedDescription)
+                    }
+                } else if !ctx.wantsLiveView && ctx.liveViewActiveOnCamera && ctx.pendingCaptures.isEmpty {
+                    await self.dropMirrorToOpticalViewfinder(transport: transport)
+                    self.sessions[fingerprint]?.liveViewActiveOnCamera = false
+                    self.sessions[fingerprint]?.cameraReportedEVFOutputDevice = CanonPTPCode.evfOutputOffMirrorDown
+                    self.controlSnapshots[fingerprint]?.isMirrorDownOpticalFlashMode = true
+                    consecutiveEVFBusy = 0
+                    didAttemptEVFReattach = false
+                }
+
+                // Step B: ALWAYS poll `0x9116` (`eosGetEvent`) FIRST — catches physical shutter & remote shots immediately!
+                var downloadedInThisPass = false
+                do {
+                    let eventRes = try await transport.execute(opCode: CanonPTPCode.eosGetEvent, timeout: 10.0)
+                    consecutiveEventErrors = 0
+
+                    if !eventRes.dataPayload.isEmpty {
+                        await self.ingestEventPayload(eventRes.dataPayload, transport: transport, for: fingerprint)
+                    }
+
+                    if var latestCtx = self.sessions[fingerprint], !latestCtx.pendingCaptures.isEmpty {
+                        let queued = latestCtx.pendingCaptures
+                        latestCtx.pendingCaptures.removeAll()
+                        self.sessions[fingerprint] = latestCtx
+
+                        let prioritized = CanonUSBPTPCodec.prioritizeAndFilterCaptureEvents(
+                            queued,
+                            seenHandles: latestCtx.seenHandles,
+                            recentRAMFilenames: latestCtx.recentRAMFilenames,
+                            now: Date()
+                        )
+
+                        if !prioritized.isEmpty {
+                            // Pause EVF while downloading AND for a brief cooldown so the second file of RAW+JPG arrives first.
+                            self.sessions[fingerprint]?.postCaptureCooldownUntil = Date().addingTimeInterval(0.45)
+                            consecutiveEVFBusy = 0
+                            didAttemptEVFReattach = false
+                            for item in prioritized {
+                                if self.sessions[fingerprint]?.seenHandles.contains(item.handle) == true {
+                                    continue
+                                }
+                                self.sessions[fingerprint]?.seenHandles.insert(item.handle)
+                                if item.isRAMTransfer {
+                                    self.sessions[fingerprint]?.recentRAMFilenames[item.filename.lowercased()] = Date()
+                                }
+                                await self.downloadAndStage(item: item, for: fingerprint)
+                                downloadedInThisPass = true
                             }
-                            self.sessions[fingerprint]?.seenHandles.insert(item.handle)
-                            await self.downloadAndStage(item: item, for: fingerprint)
+                            self.sessions[fingerprint]?.postCaptureCooldownUntil = Date().addingTimeInterval(0.35)
                         }
                     }
                 } catch {
                     if Task.isCancelled { break }
-                    consecutiveErrors += 1
-                    if consecutiveErrors >= 10 {
+                    consecutiveEventErrors += 1
+                    if consecutiveEventErrors >= 10 {
                         let profile = ctx.profile
                         self.handlePhysicalDisconnect(for: fingerprint)
-                        // If the camera is still physically plugged into USB, self-heal by reopening the session cleanly.
                         let stillPlugged = USBHardwareMonitor.scanIOKitImagingDevices().contains {
                             $0.vendorID == profile.usbVendorID && ($0.productID == profile.usbProductID || profile.usbProductID == 0)
                         }
                         if stillPlugged {
-                            try? await Task.sleep(for: .milliseconds(300))
+                            try? await Task.sleep(for: .milliseconds(400))
                             self.openSession(profile: profile)
                         }
                         break
                     }
                     try? await Task.sleep(for: .milliseconds(200))
+                    continue
                 }
-                try? await Task.sleep(for: .milliseconds(150))
+
+                // If we just downloaded a photo, poll 0x9116 again right away (60ms) to catch the JPG pair before touching EVF!
+                if downloadedInThisPass {
+                    try? await Task.sleep(for: .milliseconds(60))
+                    continue
+                }
+
+                // Step C: Fetch ONE Live View frame ONLY when Live View is active and camera is completely idle.
+                guard let latestCtx = self.sessions[fingerprint] else { break }
+                if latestCtx.wantsLiveView,
+                   latestCtx.liveViewActiveOnCamera,
+                   !latestCtx.isTriggeringShutter,
+                   latestCtx.activeDownloads == 0,
+                   latestCtx.pendingCaptures.isEmpty,
+                   Date() >= latestCtx.postCaptureCooldownUntil {
+                    // If the camera itself notified via 0x9116 that EVFOutputDevice dropped to 0 after a shot,
+                    // re-assert PC EVF (0xD1B0 = 2) once cleanly instead of stalling in Busy/NotReady.
+                    if latestCtx.cameraReportedEVFOutputDevice == CanonPTPCode.evfOutputOffMirrorDown && !didAttemptEVFReattach {
+                        didAttemptEVFReattach = true
+                        if (try? await self.enableLiveViewOnCamera(transport: transport, fingerprint: fingerprint)) == true {
+                            self.sessions[fingerprint]?.cameraReportedEVFOutputDevice = CanonPTPCode.evfOutputPC
+                            consecutiveEVFBusy = 0
+                        }
+                        try? await Task.sleep(for: .milliseconds(100))
+                        continue
+                    }
+
+                    do {
+                        let frameRes = try await transport.execute(
+                            opCode: CanonPTPCode.eosGetViewFinderData,
+                            params: [0x0020_0000, 0, 0],
+                            timeout: 4.5
+                        )
+                        if frameRes.responseCode == CanonPTPCode.responseDeviceBusy
+                            || frameRes.responseCode == CanonPTPCode.responseCanonNotReady
+                            || frameRes.dataPayload.isEmpty {
+                            consecutiveEVFBusy += 1
+                            // Busy / NotReady during Live View almost always means physical shutter was pressed:
+                            // yield immediately so the next iteration polls 0x9116 first!
+                            if consecutiveEVFBusy == 12 && !didAttemptEVFReattach {
+                                didAttemptEVFReattach = true
+                                if (try? await self.enableLiveViewOnCamera(transport: transport, fingerprint: fingerprint)) == true {
+                                    self.sessions[fingerprint]?.cameraReportedEVFOutputDevice = CanonPTPCode.evfOutputPC
+                                }
+                            } else if consecutiveEVFBusy > 80 {
+                                self.sessions[fingerprint]?.wantsLiveView = false
+                                self.sessions[fingerprint]?.liveViewActiveOnCamera = false
+                                self.isDirectLiveViewStreaming = false
+                                self.directLiveViewFPS = 0
+                                latestCtx.liveViewOnError?("El visor Live View se pausó (la cámara bajó el espejo o entró en reposo). Pulsá 'Iniciar Vista en Vivo' para reanudar.")
+                            }
+                            try? await Task.sleep(for: .milliseconds(100))
+                            continue
+                        }
+
+                        if let cg = await Self.decodeLiveViewCGImage(from: frameRes.dataPayload) {
+                            consecutiveEVFBusy = 0
+                            didAttemptEVFReattach = false
+                            fpsFrames += 1
+                            let dt = Date().timeIntervalSince(fpsWindowStart)
+                            if dt >= 1.0 {
+                                self.directLiveViewFPS = Int(Double(fpsFrames) / dt)
+                                fpsFrames = 0
+                                fpsWindowStart = Date()
+                            }
+                            self.sessions[fingerprint]?.liveViewOnFrame?(cg)
+                        }
+                        try? await Task.sleep(for: .milliseconds(55))
+                    } catch {
+                        if Task.isCancelled { break }
+                        // A single EVF timeout/error during a physical shot MUST NOT crash or kill the session:
+                        // enter brief cooldown so the next iteration drains 0x9116 and rescues any pending capture first!
+                        self.logger.warning("Transient EVF read hiccup (yielding to 0x9116): \(error.localizedDescription, privacy: .public)")
+                        self.sessions[fingerprint]?.postCaptureCooldownUntil = Date().addingTimeInterval(0.6)
+                        try? await Task.sleep(for: .milliseconds(120))
+                    }
+                } else {
+                    // Live View OFF or cooling down after capture: poll 0x9116 briskly for instant photo intake.
+                    let sleepMs = Date() < latestCtx.postCaptureCooldownUntil ? 75 : 140
+                    try? await Task.sleep(for: .milliseconds(sleepMs))
+                }
             }
         }
     }
@@ -1447,6 +1725,7 @@ package final class DirectCanonUSBPTPService {
             .appendingPathComponent("PhotoPicCanonDirect/\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
 
+        var transferSucceeded = false
         do {
             var fileData = Data()
             if item.fileSize > 0 {
@@ -1454,21 +1733,22 @@ package final class DirectCanonUSBPTPService {
             }
 
             if item.isRAMTransfer || item.fileSize > 0 {
-                // Chunked 1 MB reads avoid DIGIC bulk transfer lockups on large CR2/CR3 RAWs.
+                // Match libgphoto2 (library.c:4775 & 6954): standard GetPartialObject (0x101B) in 1 MB chunks
+                // prevents Canon EOS DIGIC lockups; only fall back to 0x9107 if 0x101B is unsupported (0x2005).
                 let chunkSize: UInt32 = 1_048_576
                 var offset: UInt32 = 0
                 let total = item.fileSize
+                var activePartialOp = CanonPTPCode.getPartialObject
 
                 while total == 0 || offset < total {
                     let remaining = total > 0 ? min(chunkSize, total - offset) : chunkSize
-                    let primaryPartialOp = item.isRAMTransfer ? CanonPTPCode.eosGetPartialObject : CanonPTPCode.getPartialObject
                     var chunkRes: PTPBulkResult?
                     for attempt in 0..<4 {
                         if attempt > 0 {
                             try? await Task.sleep(for: .milliseconds(attempt * 120))
                         }
                         if let res = try? await transport.execute(
-                            opCode: primaryPartialOp,
+                            opCode: activePartialOp,
                             params: [item.handle, offset, remaining],
                             timeout: 15.0
                         ) {
@@ -1483,17 +1763,19 @@ package final class DirectCanonUSBPTPService {
                     }
 
                     if (chunkRes == nil || chunkRes?.responseCode != CanonPTPCode.responseOK) && offset == 0 {
-                        let secondaryPartialOp = item.isRAMTransfer ? CanonPTPCode.getPartialObject : CanonPTPCode.eosGetPartialObject
+                        let fallbackOp = (activePartialOp == CanonPTPCode.getPartialObject)
+                            ? CanonPTPCode.eosGetPartialObject
+                            : CanonPTPCode.getPartialObject
                         if let altRes = try? await transport.execute(
-                            opCode: secondaryPartialOp,
+                            opCode: fallbackOp,
                             params: [item.handle, offset, remaining],
                             timeout: 15.0
                         ), altRes.responseCode == CanonPTPCode.responseOK {
                             chunkRes = altRes
+                            activePartialOp = fallbackOp
                         }
                     }
 
-                    // If any chunk failed or returned non-OK, seamlessly rescue the entire photo with atomic GetObject (0x1009)
                     guard let res = chunkRes, res.responseCode == CanonPTPCode.responseOK else {
                         var fullRes = try await transport.execute(opCode: CanonPTPCode.getObject, params: [item.handle], timeout: 25.0)
                         for retryDelay in [150, 250] where fullRes.responseCode == CanonPTPCode.responseDeviceBusy || fullRes.responseCode == CanonPTPCode.responseCanonNotReady {
@@ -1511,10 +1793,6 @@ package final class DirectCanonUSBPTPService {
                     offset &+= UInt32(res.dataPayload.count)
                     if total == 0 && UInt32(res.dataPayload.count) < remaining { break }
                 }
-
-                if item.isRAMTransfer {
-                    _ = try? await transport.execute(opCode: CanonPTPCode.eosTransferComplete, params: [item.handle])
-                }
             } else {
                 let fullRes = try await transport.execute(opCode: CanonPTPCode.getObject, params: [item.handle], timeout: 25.0)
                 guard fullRes.responseCode == CanonPTPCode.responseOK else {
@@ -1524,6 +1802,7 @@ package final class DirectCanonUSBPTPService {
             }
 
             if !fileData.isEmpty {
+                transferSucceeded = true
                 let destURL = stagingDir.appendingPathComponent(item.filename)
                 try fileData.write(to: destURL, options: .atomic)
                 logger.notice("Staged Canon capture \(item.filename, privacy: .public) (\(fileData.count) bytes, RAM=\(item.isRAMTransfer))")
@@ -1534,34 +1813,49 @@ package final class DirectCanonUSBPTPService {
         } catch {
             logger.error("Direct Canon download error for \(item.filename, privacy: .public): \(error.localizedDescription, privacy: .public)")
             onCaptureError?(fingerprint, error.localizedDescription)
-            if item.isRAMTransfer {
-                _ = try? await transport.execute(opCode: CanonPTPCode.eosCancelTransfer, params: [item.handle])
-            }
+        }
+
+        // CRITICAL: ALWAYS close Canon SDRAM transfer handle with 0x9117 (Complete) or 0x9118 (Cancel)
+        // so Canon 70D firmware NEVER freezes in permanent "BUSY" state waiting for the host!
+        if item.isRAMTransfer {
+            let finalOp = transferSucceeded ? CanonPTPCode.eosTransferComplete : CanonPTPCode.eosCancelTransfer
+            _ = try? await transport.execute(opCode: finalOp, params: [item.handle], timeout: 4.0)
         }
 
         try? FileManager.default.removeItem(at: stagingDir)
         if var updatedCtx = sessions[fingerprint] {
             updatedCtx.activeDownloads = max(0, updatedCtx.activeDownloads - 1)
+            if item.isRAMTransfer && transferSucceeded {
+                updatedCtx.downloadsSinceCapacityRefresh += 1
+            }
             let remaining = updatedCtx.activeDownloads
+            let shouldRefreshCapacity = updatedCtx.lastCaptureDestIsHostRAM && updatedCtx.downloadsSinceCapacityRefresh >= 5
+            if shouldRefreshCapacity {
+                updatedCtx.downloadsSinceCapacityRefresh = 0
+            }
             sessions[fingerprint] = updatedCtx
             onStatusChanged?(fingerprint, remaining > 0 ? .capturing(activeDownloads: remaining) : .connectedReady, nil)
-            // After a physical shutter shot finishes downloading while PhotoPic Live View is OFF,
-            // Canon DSLRs drop EVFOutputDevice to 0 (turning off the rear screen); restore TFT LCD (1) automatically.
-            if remaining == 0,
-               !isDirectLiveViewStreaming,
-               controlSnapshots[fingerprint]?.isMirrorDownOpticalFlashMode != true {
-                await activateCameraTFTScreen(transport: transport)
+
+            if shouldRefreshCapacity {
+                _ = try? await transport.execute(
+                    opCode: CanonPTPCode.eosPCHDDCapacity,
+                    params: [0x0FFF_FFFF, 0x0000_1000, 0x0000_0001],
+                    timeout: 3.0
+                )
             }
         }
     }
 
     private func handlePhysicalDisconnect(for fingerprint: String) {
         if activeLiveFingerprint == fingerprint {
-            stopLiveView()
+            isDirectLiveViewStreaming = false
+            directLiveViewFPS = 0
+            directLiveViewStatusNote = nil
+            activeLiveFingerprint = nil
         }
         controlSnapshots.removeValue(forKey: fingerprint)
         guard let ctx = sessions.removeValue(forKey: fingerprint) else { return }
-        ctx.pollTask?.cancel()
+        ctx.sessionTask?.cancel()
         ctx.transport.close()
         onStatusChanged?(fingerprint, .disconnected(lastSeen: Date()), nil)
     }

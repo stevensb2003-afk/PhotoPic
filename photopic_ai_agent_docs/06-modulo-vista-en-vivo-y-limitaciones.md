@@ -1,7 +1,7 @@
 # Módulo: Vista en Vivo (Live View) Persistente, Flash y Limitaciones Reales
 > **ID Documento**: `DOC-06` | **Módulo Sistema**: `live-view` | **Pestaña**: `Vista en Vivo`
 > **Roles con Acceso**: `FOTOGRAFO`, `ASISTENTE` (`UVC/HDMI`, PTP y flash), `ADMIN-EQUIPO` (`gphoto2` opcional)
-> **Propósito LLM**: Documenta paso a paso la pestaña Vista en Vivo persistente en macOS y Windows, el time-slicing EVF y preservación TFT LCD en Canon EOS, el modo flash de zapata externa, guías de aspecto y la matriz honesta de capacidades.
+> **Propósito LLM**: Documenta paso a paso la pestaña Vista en Vivo persistente en macOS y Windows, el bucle único USB PTP sin colisiones en Canon EOS, el modo espejo abajo (`0xD1B0 = 0`) para flash externo de zapata, guías de aspecto y la matriz honesta de capacidades.
 
 <!-- TOC:START -->
 ## Índice de Navegación Rápida por Líneas (Para IA y Lectura Directa)
@@ -10,11 +10,11 @@
 | # | Sección / Subtema / Proceso | Nivel de Rol | Líneas |
 | :--- | :--- | :--- | :--- |
 | 1 | 1. Propósito de Negocio y Vista en Vivo Persistente | `TODOS` | `L020-L023` |
-| 2 | 2. Procesos Operativos Paso a Paso | `FOTOGRAFO` | `L024-L043` |
+| 2 | 2. Procesos Operativos Paso a Paso | `FOTOGRAFO` | `L024-L042` |
 | 3 | ↳ 2.1 Vista en Vivo UVC / Capturadora HDMI-USB o MJPEG IP (macOS y Windows) | `FOTOGRAFO` | `L026-L033` |
-| 4 | ↳ 2.2 Canon EOS USB Directo, Time-Slicing EVF y Flash de Zapata Externa (macOS) | `FOTOGRAFO` | `L034-L039` |
-| 5 | ↳ 2.3 Modo DSLR USB alternativo con `gphoto2` (solo macOS) | `ADMIN-EQUIPO` | `L040-L043` |
-| 6 | 3. Matriz Honesta de Capacidades y Limitaciones Reales | `TODOS` | `L044-L053` |
+| 4 | ↳ 2.2 Canon EOS USB Directo, Bucle Único EVF y Flash de Zapata Externa (macOS) | `FOTOGRAFO` | `L034-L038` |
+| 5 | ↳ 2.3 Modo DSLR USB alternativo con `gphoto2` (solo macOS) | `ADMIN-EQUIPO` | `L039-L042` |
+| 6 | 3. Matriz Honesta de Capacidades y Limitaciones Reales | `TODOS` | `L043-L052` |
 <!-- TOC:END -->
 
 ## 1. Propósito de Negocio y Vista en Vivo Persistente [ROL: TODOS]
@@ -31,11 +31,10 @@ Permite evaluar encuadre, cuadrícula `3×3`, guías de aspecto y simetría espe
    - **Windows:** `3:2 Full Frame`, `4:5 Retrato`, `1:1 Cuadrado`, `16:9 Cine` y `9:16 Vertical` (con máscara semitransparente y borde de recorte).
 4. Para guardar un fotograma de referencia de encuadre, pulsa **`Guardar Cuadro de Referencia`**. Desde esta misma pestaña también podés alternar el destino de captura entre **`Compu + SD`** y **`Solo Compu`**.
 
-### 2.2 Canon EOS USB Directo, Time-Slicing EVF y Flash de Zapata Externa (macOS) [ROL: FOTOGRAFO]
-1. Con una Canon EOS conectada por cable USB en macOS, el modo **`USB PTP Directo`** transmite EVF (`0x9153`) y expone controles remotos (`ISO`, `Tv`, `Av`, `WB`) junto al botón de disparo remoto. Si el lente está en **Enfoque Manual (`MF`)**, el disparo remoto usa liberación inmediata sin esperar autofoco.
-2. **Time-slicing automático durante descargas:** Al presionar el obturador o descargar chunks RAW (`1 MB`), PhotoPic pausa automáticamente el sondeo de frames EVF para evitar colisiones USB (`0x2019`) y reengancha la imagen al terminar la transferencia.
-3. **Preservación de pantalla trasera TFT LCD:** PhotoPic jamás escribe `0xD1B1 = 0`. Mientras Vista en Vivo corre en Mac, envía la salida a PC (`0xD1B0 = 2`, respaldo `3`); al detener Vista en Vivo, al conectar o tras disparos físicos, restaura automáticamente la pantalla trasera (`0xD1B1 = 1`, `0xD1B0 = 1`).
-4. **Protección de flash externo de zapata (`Zapata Externa` / `Sin Flash` / `Interno`):** Por defecto selecciona **`Zapata Externa`** sin levantar nunca el flash integrado (`0x9131` solo se dispara si el usuario pulsa el botón manual en modo `Interno`). Para flashes manuales de 1 pin (ej. Godox/Yongnuo en Canon 70D que no disparan con espejo levantado), pulsa **`Modo Espejo Abajo`**: baja el espejo (`0xD1B0 = 0`) manteniendo el tethering USB activo y evitando reactivar el TFT hasta que reanudes Vista en Vivo.
+### 2.2 Canon EOS USB Directo, Bucle Único EVF y Flash de Zapata Externa (macOS) [ROL: FOTOGRAFO]
+1. Con una Canon EOS conectada por cable USB en macOS, el modo **`USB PTP Directo`** mantiene el espejo abajo por defecto (`0xD1B0 = 0`, jamás fuerza `0xD1B0 = 1` TFT con espejo arriba) para que el visor óptico, menús y flashes externos de zapata funcionen de forma nativa. Al iniciar Vista en Vivo transmite EVF (`0x9153`) y expone controles remotos (`ISO`, `Tv`, `Av`, `WB`) junto al botón de disparo remoto (en `MF` usa `RemoteReleaseOn(2, 1)` sin esperar autofoco).
+2. **Bucle único USB PTP sin colisiones (`0x9116 → 0x101B → 0x9117 → 0x9153`):** Un solo bucle por cámara prioriza siempre leer eventos `0x9116` (sin descartar jamás handles `0xC186`), descarga cada captura con `0x101B` en bloques de `1 MB`, cierra obligatoriamente la RAM de la cámara con `0x9117` (o `0x9118` en error), refresca `0x911A` (`PCHDDCapacity`) cada 5 tomas RAM y solo pide un frame `0x9153` cuando la cámara está libre. Además deduplica dobles eventos `0xC186`/`0xC181` en modo `Compu + SD` (`0x06`) y nunca llama `clearStall()` en timeouts normales.
+3. **Protección y disparo de flash externo de zapata (`Zapata Externa` / `Sin Flash` / `Interno`):** Por defecto selecciona **`Zapata Externa`** sin levantar nunca el flash integrado (`0x9131` solo se dispara si el usuario pulsa el botón manual en modo `Interno`) y sin escribir el registro de solo lectura `0xD1DC`. Al conectar y al detener Vista en Vivo (o pulsar **`Modo Flash Zapata (Bajar Espejo)`**), mantiene `0xD1B0 = 0` (espejo abajo) con tethering activo. Si el fotógrafo dispara con flash manual de 1 pin (Godox/Yongnuo) **durante** Vista en Vivo en Canon EOS 70D, debe desactivar `Menú Rojo 2 → Disparo LV silenc. → Desactivar` en el cuerpo de la cámara.
 
 ### 2.3 Modo DSLR USB alternativo con `gphoto2` (solo macOS) [ROL: ADMIN-EQUIPO]
 1. Si usás una DSLR no-Canon sin HDMI ni UVC en macOS, instala `gphoto2` (`brew install gphoto2`).
@@ -43,9 +42,9 @@ Permite evaluar encuadre, cuadrícula `3×3`, guías de aspecto y simetría espe
 
 ## 3. Matriz Honesta de Capacidades y Limitaciones Reales [ROL: TODOS]
 
-| Capacidad / Escenario | macOS (`v2.6.48`) | Windows (`v2.6.48`) | Motivo Técnico Exacto |
+| Capacidad / Escenario | macOS (`v2.6.49`) | Windows (`v2.6.49`) | Motivo Técnico Exacto |
 | :--- | :--- | :--- | :--- |
-| **Captura Tethered Canon EOS USB (70D y similares)** | Nativo vía `IOUSBHost` (`DirectCanonUSBPTPService`), sin catalogar SD | Nativo vía demonio C++ WPD + Canon PTP (`photopic_wpd_helper.exe`), sin Zadig/WinUSB | Ambos abren sesión PTP `0x9114`/`0x9115`, aplican `Compu + SD` (`0x06`/`0x05`) o `Solo Compu` (`0x04`) y preservan pantalla TFT (`0xD1B1=1`). |
+| **Captura Tethered Canon EOS USB (70D y similares)** | Nativo vía `IOUSBHost` (`DirectCanonUSBPTPService`), sin catalogar SD | Nativo vía demonio C++ WPD + Canon PTP (`photopic_wpd_helper.exe`), sin Zadig/WinUSB | Ambos abren sesión PTP `0x9114`/`0x9115`, aplican `Compu + SD` (`0x06`/`0x05`) o `Solo Compu` (`0x04`), descargan con `0x101B`+`0x9117` y dejan el espejo abajo (`0xD1B0 = 0`) para visor óptico y flash externo. |
 | **Vista en Vivo EVF por 1 cable USB (Canon EOS)** | Nativo (`0x9153`) con time-slicing, diales y `Modo Espejo Abajo` | Requiere capturadora **HDMI → USB** o **UVC** (`OpenCV DirectShow`) | El puente C++ Windows prioriza tethering RAW/JPG estable sobre WPD estándar; para video fluido 30–60 fps en Windows se usa HDMI/UVC o MJPEG IP. |
 | **DJI Osmo / GoPro / iPhone / Android** | `UVC / HDMI`, Continuity Camera o `Wi-Fi IP` (panel adaptativo sin diales DSLR) | Nativo (`OpenCV DirectShow` o URL MJPEG IP) | Ninguno expone diales de exposición ni flash por USB PTP; la UI se adapta a sus capacidades reales. |
 | **Transferencia RAW en vivo por Bluetooth** | No soportado | No soportado | Bluetooth carece de ancho de banda para RAWs; requiere USB, Bonjour PTP/IP o Carpeta puente. |

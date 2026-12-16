@@ -46,7 +46,7 @@
 | `03-modulo-captura-usb-wifi-y-watchfolder.md` | `DOC-03` | `tether-discovery` | `56` | Guía paso a paso para conectar cámaras DSLR/Mirrorless (incluyendo Canon EOS nativo en macOS y Windows WPD C++), teléfonos Android/iPhone, Watchfolders, destino `Compu + SD` / `Solo Compu`, alertas de batería y diagnóstico USB. |
 | `04-modulo-culling-raw-ia-y-archivadas.md` | `DOC-04` | `culling-workspace` | `74` | Explica paso a paso el visor RAW GPU, Zoom continuo `1.0x–8.0x` y Zoom 1:1, rotación persistente `Shift`, filtros IA con deduplicación y anti-oclusión, módulo `Seleccionadas` y borrado definitivo en `Archivadas`. |
 | `05-automatizaciones-flujos-y-carpetas.md` | `DOC-05` | `automations` | `47` | Documenta todas las reglas automáticas en segundo plano (ingesta RAW+JPG, importación, batería crítica y actualizaciones OTA con SHA-256) y el flujo End-to-End completo en estudio. |
-| `06-modulo-vista-en-vivo-y-limitaciones.md` | `DOC-06` | `live-view` | `53` | Documenta paso a paso la pestaña Vista en Vivo persistente en macOS y Windows, el time-slicing EVF y preservación TFT LCD en Canon EOS, el modo flash de zapata externa, guías de aspecto y la matriz honesta de capacidades. |
+| `06-modulo-vista-en-vivo-y-limitaciones.md` | `DOC-06` | `live-view` | `52` | Documenta paso a paso la pestaña Vista en Vivo persistente en macOS y Windows, el bucle único USB PTP sin colisiones en Canon EOS, el modo espejo abajo (`0xD1B0 = 0`) para flash externo de zapata, guías de aspecto y la matriz honesta de capacidades. |
 | `07-mapa-capas-egm-referencia.md` | `DOC-07` | `egm-reference` | `32` | Vincula cada documento funcional `DOC-XX` con las rutas exactas de código fuente en `macos/`, `windows/` y `.github/workflows/`. |
 
 ### Mapa Directo de Secciones `H2` y Coordenadas de Línea por Archivo
@@ -71,8 +71,8 @@
 | `05-automatizaciones-flujos-y-carpetas.md` | 1. Automatizaciones en Segundo Plano | `SISTEMA-AUTO` | `L016-L039` |
 | `05-automatizaciones-flujos-y-carpetas.md` | 2. Flujo End-to-End (E2E) Completo en Estudio | `TODOS` | `L040-L047` |
 | `06-modulo-vista-en-vivo-y-limitaciones.md` | 1. Propósito de Negocio y Vista en Vivo Persistente | `TODOS` | `L020-L023` |
-| `06-modulo-vista-en-vivo-y-limitaciones.md` | 2. Procesos Operativos Paso a Paso | `FOTOGRAFO` | `L024-L043` |
-| `06-modulo-vista-en-vivo-y-limitaciones.md` | 3. Matriz Honesta de Capacidades y Limitaciones Reales | `TODOS` | `L044-L053` |
+| `06-modulo-vista-en-vivo-y-limitaciones.md` | 2. Procesos Operativos Paso a Paso | `FOTOGRAFO` | `L024-L042` |
+| `06-modulo-vista-en-vivo-y-limitaciones.md` | 3. Matriz Honesta de Capacidades y Limitaciones Reales | `TODOS` | `L043-L052` |
 | `07-mapa-capas-egm-referencia.md` | 1. Mapa de Correspondencia Documentos vs Código Fuente | `REFERENCIA-RBAC` | `L016-L026` |
 | `07-mapa-capas-egm-referencia.md` | 2. Invariantes de Arquitectura, Empaquetado e Indexación | `SISTEMA-AUTO` | `L027-L032` |
 <!-- MASTER-INDEX:END -->

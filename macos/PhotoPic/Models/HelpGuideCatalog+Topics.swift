@@ -92,14 +92,14 @@ extension HelpGuideCatalog {
             docCode: "DOC-06",
             category: .connectionsLive,
             title: "Vista en Vivo Persistente y Flash",
-            subtitle: "Stream vivo entre pestañas, Canon EVF, pantalla TFT y flash de zapata",
+            subtitle: "Stream vivo entre pestañas, bucle único Canon PTP y flash de zapata",
             iconSystemName: "camera.viewfinder",
             keywords: ["live view", "vista en vivo", "hdmi", "uvc", "gphoto2", "android", "iphone", "continuity", "ip webcam", "droidcam", "samsung", "dji", "osmo", "flash", "zapata", "ttl", "tft", "lcd", "espejo", "persistente"],
-            summary: "Vista en Vivo permanece activa al cambiar entre Filtrar, Seleccionadas y Archivadas, integra time-slicing EVF durante descargas RAW, preserva el LCD trasero de tu Canon y protege tu flash de zapata.",
+            summary: "Vista en Vivo permanece activa al cambiar entre Filtrar, Seleccionadas y Archivadas, usa un único bucle USB PTP sin colisiones durante descargas RAW y mantiene el espejo abajo (0xD1B0 = 0) fuera de Vista en Vivo para que tu flash de zapata dispare siempre.",
             steps: [
-                "1. Canon EOS USB: enchufá la cámara y pulsá 'Iniciar Vista en Vivo'. El stream sigue activo si cambiás de pestaña (verás un punto verde pulsante en 'Vista en Vivo') y solo se detiene al pulsar 'Detener Vivo' o salir de la sesión.",
-                "2. Time-slicing y pantalla TFT: al disparar o descargar RAW (chunks de 1 MB), PhotoPic pausa brevemente el EVF para evitar bloqueos y restaura automáticamente la pantalla trasera TFT LCD (0xD1B1 nunca se pone en 0) al detener Vista en Vivo o tras disparos físicos.",
-                "3. Flash externo en zapata: dejá seleccionado 'Zapata Externa' (nunca levanta el flash pop-up interno). Para flashes manuales de 1 pin (ej. Godox/Yongnuo en 70D), pulsá 'Modo Espejo Abajo' para bajar el espejo sin cortar el tethering USB.",
+                "1. Canon EOS USB (espejo abajo por defecto): al conectar tu Canon, PhotoPic deja el espejo abajo (0xD1B0 = 0) para que tu visor óptico, botones físicos y flashes externos de zapata funcionen de forma nativa.",
+                "2. Vista en Vivo sin bloqueos: al pulsar 'Iniciar Vista en Vivo', un único bucle USB prioriza siempre eventos y descargas (0x9116 → 0x101B → 0x9117) antes de pedir un cuadro EVF (0x9153), evitando bloqueos tras la primera foto. El stream sigue vivo al cambiar de pestaña hasta pulsar 'Detener Vivo'.",
+                "3. Flash externo en zapata: dejá seleccionado 'Zapata Externa' (nunca levanta el flash pop-up interno). Si querés disparar con flash manual de 1 pin (Godox/Yongnuo) DURANTE Vista en Vivo en Canon 70D, poné en la cámara Menú Rojo 2 → Disparo LV silenc. → Desactivar; o pulsá 'Modo Flash Zapata (Bajar Espejo)' para bajar el espejo (0xD1B0 = 0) sin cortar el tethering.",
                 "4. En lentes en Enfoque Manual (MF), el disparo remoto usa liberación inmediata sin esperar autofoco. Para DJI Osmo / HDMI / iPhone Continuidad usá 'UVC / HDMI'; para Android usá 'Wi-Fi IP'; para otras DSLRs existe modo opcional 'DSLR USB (gphoto2)'."
             ],
             canDo: [
@@ -109,7 +109,7 @@ extension HelpGuideCatalog {
             ],
             limitations: [
                 "iPhone, Android PTP y cámaras de acción (DJI Osmo / GoPro) no exponen control remoto de exposición ni flash por USB PTP.",
-                "En Canon DSLRs, un flash manual de 1 pin no dispara con el espejo arriba ni con Disparo Silencioso LV activo: usá 'Modo Espejo Abajo' con un clic."
+                "En Canon EOS 70D, un flash manual de 1 pin durante Vista en Vivo exige configurar en el cuerpo de la cámara Menú Rojo 2 → Disparo LV silenc. → Desactivar (o usar 'Modo Flash Zapata (Bajar Espejo)')."
             ],
             tips: [
                 "Podés probar todo el panel de control Canon EOS 70D sin cámara conectada usando 'Ver demo interactiva'."

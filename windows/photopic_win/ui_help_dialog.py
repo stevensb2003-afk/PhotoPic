@@ -67,7 +67,7 @@ _HELP_TOPICS: list[dict] = [
         "kw": "usb wpd mtp ptp android iphone wifi watchfolder ftp canon sony zadig validador diagnostico bateria destino sd",
         "summary": "Windows incluye un puente nativo en C++ (photopic_wpd_helper.exe) sobre el driver estándar Windows WPD (sin Zadig ni WinUSB) con soporte directo Canon EOS PTP, destino Compu + SD / Solo Compu y alerta de batería <= 10%.",
         "can_do": [
-            "Conectar Canon EOS (70D y compatibles) con PTP directo sobre WPD preservando la pantalla trasera TFT LCD, sin instalar Zadig ni romper otros programas.",
+            "Conectar Canon EOS (70D y compatibles) con PTP directo sobre WPD manteniendo el espejo abajo (0xD1B0 = 0) para visor óptico y flash externo de zapata, sin instalar Zadig ni romper otros programas.",
             "Soportar Android (MTP y PTP), iPhone (tras tocar 'Confiar'), Nikon/Sony/Fuji y Watchfolder Wi-Fi/SD con Escudo Anti-Galería Vieja.",
             "Alternar destino entre 'Compu + SD' (0x06/0x05 en Canon, con respaldo automático a Solo Compu si no hay SD) y 'Solo Compu' (0x04), sin usar nunca modos de solo SD.",
             "Mostrar píldora USB en vivo dentro de la sesión, alertas críticas de batería <= 10% (histéresis > 15%) y los últimos 12 eventos del motor en 'Diagnóstico USB'.",
