@@ -137,7 +137,7 @@ package struct CloudUpdateSettingsCard: View {
             StudioSettingsCard {
                 StudioSettingsToggleRow(
                     title: "Buscar nuevas versiones automáticamente",
-                    subtitle: "Consulta lanzamientos oficiales en GitHub al abrir PhotoPic y cada 6 horas.",
+                    subtitle: "Consulta lanzamientos oficiales en GitHub al abrir PhotoPic y cada 10 minutos.",
                     isOn: Binding(
                         get: { appState.performancePrefs.autoCheckForUpdates },
                         set: { enabled in

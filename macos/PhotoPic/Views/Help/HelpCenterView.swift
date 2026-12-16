@@ -51,7 +51,7 @@ package struct HelpCenterView: View {
 
             Spacer()
 
-            Text("\(filteredTopics.count) tema(s)")
+            Text("\(filteredTopics.count) \(filteredTopics.count == 1 ? "tema" : "temas")")
                 .font(AppTypography.monoMicro)
                 .foregroundStyle(AppColors.textTertiary)
 
