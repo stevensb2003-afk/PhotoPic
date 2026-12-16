@@ -16,8 +16,8 @@ package enum AppSpacing {
     package static let bottomControlBarHeight: CGFloat = 68
     package static let onboardingMaxWidth: CGFloat = 540
     package static let wizardMaxWidth: CGFloat = 720
-    package static let settingsWidth: CGFloat = 680
-    package static let settingsHeight: CGFloat = 560
+    package static let settingsWidth: CGFloat = 740
+    package static let settingsHeight: CGFloat = 640
     package static let newSessionSheetWidth: CGFloat = 420
     package static let hairline: CGFloat = 1
     package static let cardGridMinWidth: CGFloat = 264

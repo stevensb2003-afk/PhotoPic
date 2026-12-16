@@ -5,12 +5,14 @@ import Observation
 /// Active tab inside the Settings & Device Manager modal sheet.
 package enum SettingsTab: String, CaseIterable, Sendable {
     case devices
+    case performance
     case general
 
     package var title: String {
         switch self {
         case .devices: return "Dispositivos"
-        case .general: return "General y Rendimiento"
+        case .performance: return "Rendimiento e IA"
+        case .general: return "General"
         }
     }
 }

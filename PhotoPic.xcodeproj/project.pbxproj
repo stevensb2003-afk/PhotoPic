@@ -80,8 +80,10 @@
 		E0FBCD2F453419E699EF7121 = {isa = PBXBuildFile; fileRef = CD6AEE4DED9D0A88C28A0D52; };
 		DFB4544C4C7BBC8818AE9330 = {isa = PBXBuildFile; fileRef = 9AC5AA962007C7321E5FBF59; };
 		337C0BB7970E83AD408E4344 = {isa = PBXBuildFile; fileRef = F3EE797724A12CABC48E54A5; };
+		5EADB1CDE906D0BF27ADA5DA = {isa = PBXBuildFile; fileRef = 6EEDDB3561DED142FAB9B5F0; };
 		C81C2D807A2F14B38A74F28B = {isa = PBXBuildFile; fileRef = 684392D4F5030B09E60613B1; };
 		5D8DD3849C280C671C9AD97B = {isa = PBXBuildFile; fileRef = C1CE12D5576E58D18F46F8B4; };
+		C9BAFD1F54BAFC8420E35ADC = {isa = PBXBuildFile; fileRef = FD3CB24F4B3DBD93934290C9; };
 		EEE050A6D2789A216ABD0747 = {isa = PBXBuildFile; fileRef = 4034B8B9FCBEAE513176CE60; };
 		A62DDD012753E6F6652303DF = {isa = PBXBuildFile; fileRef = E3FF098F82F8CF8E5CB82E85; };
 		0D4502C0C9F6A3C0F7418BBF = {isa = PBXBuildFile; fileRef = 4F46B8B8C6E8E759B1574F6A; };
@@ -184,8 +186,10 @@
 		CD6AEE4DED9D0A88C28A0D52 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConnectionValidatorCard.swift"; path = "macos/PhotoPic/Views/Settings/ConnectionValidatorCard.swift"; sourceTree = "<group>"; };
 		9AC5AA962007C7321E5FBF59 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DeviceManagerView.swift"; path = "macos/PhotoPic/Views/Settings/DeviceManagerView.swift"; sourceTree = "<group>"; };
 		F3EE797724A12CABC48E54A5 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GeneralSettingsView.swift"; path = "macos/PhotoPic/Views/Settings/GeneralSettingsView.swift"; sourceTree = "<group>"; };
+		6EEDDB3561DED142FAB9B5F0 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PerformanceSettingsView.swift"; path = "macos/PhotoPic/Views/Settings/PerformanceSettingsView.swift"; sourceTree = "<group>"; };
 		684392D4F5030B09E60613B1 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SavedDeviceRowView.swift"; path = "macos/PhotoPic/Views/Settings/SavedDeviceRowView.swift"; sourceTree = "<group>"; };
 		C1CE12D5576E58D18F46F8B4 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsContainerSheet.swift"; path = "macos/PhotoPic/Views/Settings/SettingsContainerSheet.swift"; sourceTree = "<group>"; };
+		FD3CB24F4B3DBD93934290C9 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsPrimitives.swift"; path = "macos/PhotoPic/Views/Settings/SettingsPrimitives.swift"; sourceTree = "<group>"; };
 		4034B8B9FCBEAE513176CE60 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArchivedDeletePopovers.swift"; path = "macos/PhotoPic/Views/Workspace/ArchivedDeletePopovers.swift"; sourceTree = "<group>"; };
 		E3FF098F82F8CF8E5CB82E85 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArchivedPhotosView.swift"; path = "macos/PhotoPic/Views/Workspace/ArchivedPhotosView.swift"; sourceTree = "<group>"; };
 		4F46B8B8C6E8E759B1574F6A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CullingControlsBar.swift"; path = "macos/PhotoPic/Views/Workspace/CullingControlsBar.swift"; sourceTree = "<group>"; };
@@ -320,8 +324,10 @@
 				CD6AEE4DED9D0A88C28A0D52,
 				9AC5AA962007C7321E5FBF59,
 				F3EE797724A12CABC48E54A5,
+				6EEDDB3561DED142FAB9B5F0,
 				684392D4F5030B09E60613B1,
 				C1CE12D5576E58D18F46F8B4,
+				FD3CB24F4B3DBD93934290C9,
 				4034B8B9FCBEAE513176CE60,
 				E3FF098F82F8CF8E5CB82E85,
 				4F46B8B8C6E8E759B1574F6A,
@@ -431,8 +437,10 @@
 				E0FBCD2F453419E699EF7121,
 				DFB4544C4C7BBC8818AE9330,
 				337C0BB7970E83AD408E4344,
+				5EADB1CDE906D0BF27ADA5DA,
 				C81C2D807A2F14B38A74F28B,
 				5D8DD3849C280C671C9AD97B,
+				C9BAFD1F54BAFC8420E35ADC,
 				EEE050A6D2789A216ABD0747,
 				A62DDD012753E6F6652303DF,
 				0D4502C0C9F6A3C0F7418BBF,

@@ -129,69 +129,75 @@ package struct CloudUpdateSettingsCard: View {
 
     package var body: some View {
         let updater = appState.cloudUpdater
-        VStack(alignment: .leading, spacing: AppSpacing.md) {
-            HStack {
-                Text("Actualizaciones Automáticas (Nube GitHub)")
-                    .font(AppTypography.sectionTitle)
-                    .foregroundStyle(AppColors.textPrimary)
-                Spacer()
-                Text("v\(updater.identity.shortVersion) · build \(updater.identity.buildNumber)")
-                    .font(AppTypography.monoMicro)
-                    .foregroundStyle(AppColors.textSecondary)
-                    .padding(.horizontal, AppSpacing.sm)
-                    .padding(.vertical, 3)
-                    .background(AppColors.elevatedSurface)
-                    .clipShape(Capsule())
-            }
+        StudioSettingsSection("Actualizaciones") {
+            Text("v\(updater.identity.shortVersion) (build \(updater.identity.buildNumber))")
+                .font(AppTypography.monoCaption)
+                .foregroundStyle(AppColors.textTertiary)
+        } content: {
+            StudioSettingsCard {
+                StudioSettingsToggleRow(
+                    title: "Buscar nuevas versiones automáticamente",
+                    subtitle: "Consulta lanzamientos oficiales en GitHub al abrir PhotoPic y cada 6 horas.",
+                    isOn: Binding(
+                        get: { appState.performancePrefs.autoCheckForUpdates },
+                        set: { enabled in
+                            var updated = appState.performancePrefs
+                            updated.autoCheckForUpdates = enabled
+                            appState.updatePerformancePreferences(updated)
+                        }
+                    )
+                )
 
-            VStack(alignment: .leading, spacing: AppSpacing.sm) {
-                Toggle(isOn: Binding(
-                    get: { appState.performancePrefs.autoCheckForUpdates },
-                    set: { enabled in
-                        var updated = appState.performancePrefs
-                        updated.autoCheckForUpdates = enabled
-                        appState.updatePerformancePreferences(updated)
-                    }
-                )) {
-                    Text("Buscar nuevas versiones automáticamente en la nube")
-                        .font(AppTypography.bodyMedium)
-                        .foregroundStyle(AppColors.textPrimary)
-                }
-                .toggleStyle(.switch)
+                StudioSettingsDivider()
 
-                Toggle(isOn: Binding(
-                    get: { appState.performancePrefs.autoDownloadUpdates },
-                    set: { enabled in
-                        var updated = appState.performancePrefs
-                        updated.autoDownloadUpdates = enabled
-                        appState.updatePerformancePreferences(updated)
-                    }
-                )) {
-                    Text("Descargar y verificar (SHA-256) automáticamente en segundo plano")
-                        .font(AppTypography.body)
-                        .foregroundStyle(AppColors.textSecondary)
-                }
-                .toggleStyle(.switch)
-                .disabled(!appState.performancePrefs.autoCheckForUpdates)
+                StudioSettingsToggleRow(
+                    title: "Descargar y verificar (SHA-256) en segundo plano",
+                    subtitle: "Deja el instalador validado y listo para aplicar sin interrumpir tu sesión.",
+                    isOn: Binding(
+                        get: { appState.performancePrefs.autoDownloadUpdates },
+                        set: { enabled in
+                            var updated = appState.performancePrefs
+                            updated.autoDownloadUpdates = enabled
+                            appState.updatePerformancePreferences(updated)
+                        }
+                    ),
+                    isDisabled: !appState.performancePrefs.autoCheckForUpdates,
+                    subordinate: true
+                )
+
+                StudioSettingsDivider()
 
                 HStack(spacing: AppSpacing.sm) {
+                    Circle()
+                        .fill(statusDotColor(for: updater.state))
+                        .frame(width: 6, height: 6)
+
                     Text(updater.state.statusSummary)
                         .font(AppTypography.caption)
                         .foregroundStyle(AppColors.textSecondary)
                         .lineLimit(2)
 
-                    Spacer()
+                    Spacer(minLength: AppSpacing.md)
 
                     actionButton(updater: updater)
                 }
+                .padding(.horizontal, AppSpacing.lg)
+                .padding(.vertical, 9)
+                .background(Color.white.opacity(0.015))
             }
-            .padding(AppSpacing.md)
-            .background(AppColors.panelSurface)
-            .clipShape(RoundedRectangle(cornerRadius: AppRadius.lg, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: AppRadius.lg, style: .continuous)
-                    .stroke(AppColors.borderSubtle, lineWidth: AppSpacing.hairline)
-            )
+        }
+    }
+
+    private func statusDotColor(for state: CloudUpdateState) -> Color {
+        switch state {
+        case .upToDate, .readyToInstall:
+            return AppColors.approveGreen
+        case .checking, .downloading, .updateAvailable, .installing:
+            return AppColors.infoBlue
+        case .failed:
+            return AppColors.warningAmber
+        case .idle:
+            return AppColors.textTertiary
         }
     }
 
@@ -217,7 +223,7 @@ package struct CloudUpdateSettingsCard: View {
             }
             .buttonStyle(StudioButtonStyle(.primaryLight, compact: true))
         default:
-            Button("Buscar actualizaciones") {
+            Button("Buscar ahora") {
                 Task { await updater.checkForUpdates(userInitiated: true) }
             }
             .buttonStyle(StudioButtonStyle(.secondaryDark, compact: true))

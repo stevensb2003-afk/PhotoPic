@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Settings Tab 2: Hardware audit & AI performance controls, Global Root Folder, and studio shortcuts.
+/// Settings Tab 3: Cloud Updates, Sessions & Global Root Folder, and compact 2-column Studio Shortcuts.
 package struct GeneralSettingsView: View {
     @Bindable var appState: AppState
     let onChangeRootFolder: () -> Void
@@ -11,174 +11,139 @@ package struct GeneralSettingsView: View {
         self.onChangeRootFolder = onChangeRootFolder
     }
 
+    private struct ShortcutEntry: Identifiable {
+        let id: String
+        let title: String
+        let keys: [String]
+    }
+
+    private static let shortcutPairs: [(left: ShortcutEntry, right: ShortcutEntry)] = [
+        (
+            ShortcutEntry(id: "nav", title: "Navegar cola pendiente", keys: ["↑", "↓"]),
+            ShortcutEntry(id: "approve", title: "Aprobar foto (Para_Edicion/)", keys: ["→"])
+        ),
+        (
+            ShortcutEntry(id: "archive", title: "Archivar foto (Archivadas/)", keys: ["←"]),
+            ShortcutEntry(id: "undo", title: "Deshacer última clasificación", keys: ["⌘Z"])
+        ),
+        (
+            ShortcutEntry(id: "zoom", title: "Zoom 1:1 píxel real", keys: ["Espacio"]),
+            ShortcutEntry(id: "loupe", title: "Lupa 1:1 instantánea", keys: ["Clic + Arrastrar"])
+        ),
+        (
+            ShortcutEntry(id: "rotate", title: "Rotar foto 90° en vista previa", keys: ["Shift"]),
+            ShortcutEntry(id: "import", title: "Importar carpeta a sesión", keys: ["⌘I"])
+        ),
+    ]
+
     package var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: AppSpacing.xl) {
+            VStack(alignment: .leading, spacing: 14) {
                 CloudUpdateSettingsCard(appState: appState)
-                hardwareAndAISection
-                sessionTimerSection
-                rootFolderSection
+                sessionsAndStorageSection
                 shortcutsSummarySection
             }
-            .padding(AppSpacing.xl)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 18)
         }
     }
 
-    private var sessionTimerSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.md) {
-            Text("Temporizador de Sesiones Fotográficas")
-                .font(AppTypography.sectionTitle)
-                .foregroundStyle(AppColors.textPrimary)
-
-            VStack(alignment: .leading, spacing: AppSpacing.sm) {
-                Toggle(isOn: Binding(
-                    get: { appState.performancePrefs.autoStartSessionTimerOnFirstShot },
-                    set: { enabled in
-                        var updated = appState.performancePrefs
-                        updated.autoStartSessionTimerOnFirstShot = enabled
-                        appState.updatePerformancePreferences(updated)
-                    }
-                )) {
-                    Text("Auto-iniciar temporizador con la primera foto")
-                        .font(AppTypography.bodyMedium)
-                        .foregroundStyle(AppColors.textPrimary)
-                }
-                .toggleStyle(.switch)
-
-                Text("Al recibir la primera foto en vivo dentro de la sesión, el reloj arranca automáticamente usando la hora de captura de esa primera foto. Siempre podés iniciar o finalizar el timer manualmente desde la barra superior.")
-                    .font(AppTypography.caption)
-                    .foregroundStyle(AppColors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(AppSpacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AppColors.panelSurface)
-            .clipShape(RoundedRectangle(cornerRadius: AppRadius.lg, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: AppRadius.lg, style: .continuous)
-                    .stroke(AppColors.borderSubtle, lineWidth: AppSpacing.hairline)
-            )
-        }
-    }
-
-    private var hardwareAndAISection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.md) {
-            HStack {
-                Text("Auditoría de Hardware y Motor IA")
-                    .font(AppTypography.sectionTitle)
-                    .foregroundStyle(AppColors.textPrimary)
-                Spacer()
-                Text(appState.performancePrefs.tier.shortBadge)
-                    .font(AppTypography.monoMicro)
-                    .foregroundStyle(AppColors.textSecondary)
-                    .padding(.horizontal, AppSpacing.sm)
-                    .padding(.vertical, 3)
-                    .background(AppColors.elevatedSurface)
-                    .clipShape(Capsule())
-            }
-
-            HardwareAuditSettingsBlock(
-                report: appState.hardwareAudit,
-                preferences: appState.performancePrefs,
-                compact: true,
-                onSelectTier: { tier in appState.selectPerformanceTier(tier) },
-                onToggleAutoTag: { enabled in
-                    var updated = appState.performancePrefs
-                    updated.enableVisionAutoTagging = enabled
-                    if !enabled { updated.detectBodyPoses = false }
-                    appState.updatePerformancePreferences(updated)
-                },
-                onTogglePoses: { enabled in
-                    var updated = appState.performancePrefs
-                    updated.detectBodyPoses = enabled
-                    appState.updatePerformancePreferences(updated)
-                },
-                onReAudit: { appState.reAuditAndApplyRecommendedProfile() }
-            )
-            .padding(AppSpacing.md)
-            .background(AppColors.panelSurface)
-            .clipShape(RoundedRectangle(cornerRadius: AppRadius.lg, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: AppRadius.lg, style: .continuous)
-                    .stroke(AppColors.borderSubtle, lineWidth: AppSpacing.hairline)
-            )
-        }
-    }
-
-    private var rootFolderSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.md) {
-            Text("Carpeta Raíz Global")
-                .font(AppTypography.sectionTitle)
-                .foregroundStyle(AppColors.textPrimary)
-
-            VStack(alignment: .leading, spacing: AppSpacing.md) {
-                Text(appState.rootFolderURL?.path ?? "Sin carpeta configurada")
-                    .font(AppTypography.monoPath)
-                    .foregroundStyle(AppColors.textPrimary)
-                    .textSelection(.enabled)
-                    .padding(AppSpacing.sm)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AppColors.stageBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: AppRadius.sm, style: .continuous))
-
-                HStack(spacing: AppSpacing.sm) {
-                    Button("Cambiar carpeta...", action: onChangeRootFolder)
-                        .buttonStyle(StudioButtonStyle(.primaryLight, compact: true))
-
-                    if let rootFolderURL = appState.rootFolderURL {
-                        Button("Abrir en Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([rootFolderURL])
+    private var sessionsAndStorageSection: some View {
+        StudioSettingsSection("Sesiones y almacenamiento") {
+            StudioSettingsCard {
+                StudioSettingsToggleRow(
+                    title: "Auto-iniciar temporizador con la primera foto",
+                    subtitle: "Arranca el reloj usando la hora de la primera captura en vivo.",
+                    isOn: Binding(
+                        get: { appState.performancePrefs.autoStartSessionTimerOnFirstShot },
+                        set: { enabled in
+                            var updated = appState.performancePrefs
+                            updated.autoStartSessionTimerOnFirstShot = enabled
+                            appState.updatePerformancePreferences(updated)
                         }
-                        .buttonStyle(StudioButtonStyle(.secondaryDark, compact: true))
+                    )
+                )
+
+                StudioSettingsDivider()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Carpeta raíz global")
+                        .font(Font.system(size: 12, weight: .medium))
+                        .foregroundStyle(AppColors.textSecondary)
+
+                    HStack(spacing: AppSpacing.sm) {
+                        Text(appState.rootFolderURL?.path ?? "Sin carpeta configurada")
+                            .font(AppTypography.monoPath)
+                            .foregroundStyle(AppColors.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(AppColors.stageBackground)
+                            .clipShape(RoundedRectangle(cornerRadius: AppRadius.sm, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppRadius.sm, style: .continuous)
+                                    .stroke(AppColors.borderSubtle, lineWidth: AppSpacing.hairline)
+                            )
+
+                        if let rootFolderURL = appState.rootFolderURL {
+                            Button("Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([rootFolderURL])
+                            }
+                            .buttonStyle(StudioButtonStyle(.secondaryDark, compact: true))
+                        }
+
+                        Button("Cambiar…", action: onChangeRootFolder)
+                            .buttonStyle(StudioButtonStyle(.primaryLight, compact: true))
                     }
                 }
+                .padding(.horizontal, AppSpacing.lg)
+                .padding(.vertical, 11)
             }
-            .padding(AppSpacing.md)
-            .background(AppColors.panelSurface)
-            .clipShape(RoundedRectangle(cornerRadius: AppRadius.lg, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: AppRadius.lg, style: .continuous)
-                    .stroke(AppColors.borderSubtle, lineWidth: AppSpacing.hairline)
-            )
         }
     }
 
     private var shortcutsSummarySection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.md) {
-            Text("Atajos de Teclado y Gestos en Estudio")
-                .font(AppTypography.sectionTitle)
-                .foregroundStyle(AppColors.textPrimary)
-
-            VStack(spacing: AppSpacing.xs) {
-                shortcutRow(keys: ["↑", "↓"], title: "Navegar cola pendiente sin mover archivos")
-                shortcutRow(keys: ["←"], title: "Archivar foto actual (mueve a Archivadas/)")
-                shortcutRow(keys: ["→"], title: "Aprobar foto actual (mueve a Para_Edicion/)")
-                shortcutRow(keys: ["Espacio"], title: "Activar / salir de Zoom 1:1 píxel real")
-                shortcutRow(keys: ["Clic + Arrastrar"], title: "Lupa 1:1 instantánea al sostener sobre detalles")
-                shortcutRow(keys: ["⌘Z"], title: "Deshacer última clasificación (restaura a RAW/)")
+        StudioSettingsSection("Atajos de teclado y gestos") {
+            Text("\(Self.shortcutPairs.count * 2) atajos")
+                .font(AppTypography.monoCaption)
+                .foregroundStyle(AppColors.textTertiary)
+        } content: {
+            StudioSettingsCard {
+                ForEach(Array(Self.shortcutPairs.enumerated()), id: \.offset) { index, pair in
+                    if index > 0 {
+                        StudioSettingsDivider()
+                    }
+                    HStack(spacing: 0) {
+                        shortcutCell(pair.left)
+                        Rectangle()
+                            .fill(AppColors.borderSubtle)
+                            .frame(width: AppSpacing.hairline)
+                        shortcutCell(pair.right)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .padding(AppSpacing.md)
-            .background(AppColors.panelSurface)
-            .clipShape(RoundedRectangle(cornerRadius: AppRadius.lg, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: AppRadius.lg, style: .continuous)
-                    .stroke(AppColors.borderSubtle, lineWidth: AppSpacing.hairline)
-            )
         }
     }
 
-    private func shortcutRow(keys: [String], title: String) -> some View {
-        HStack {
-            Text(title)
-                .font(AppTypography.body)
+    private func shortcutCell(_ entry: ShortcutEntry) -> some View {
+        HStack(spacing: AppSpacing.sm) {
+            Text(entry.title)
+                .font(Font.system(size: 12, weight: .regular))
                 .foregroundStyle(AppColors.textSecondary)
-            Spacer()
+                .lineLimit(1)
+            Spacer(minLength: AppSpacing.xs)
             HStack(spacing: AppSpacing.xxs) {
-                ForEach(keys, id: \.self) { key in
+                ForEach(entry.keys, id: \.self) { key in
                     KeycapBadge(key)
                 }
             }
         }
-        .padding(.vertical, AppSpacing.xs)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity)
     }
 }

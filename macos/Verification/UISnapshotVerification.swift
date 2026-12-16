@@ -173,15 +173,23 @@ package enum UISnapshotVerification {
         appState.settingsTab = .devices
         try renderSnapshot(
             SettingsContainerSheet(appState: appState),
-            size: CGSize(width: 680, height: 560),
+            size: CGSize(width: AppSpacing.settingsWidth, height: AppSpacing.settingsHeight),
             to: outputDir.appendingPathComponent("06-settings-devices.png")
         )
 
-        // 7. Settings: General y Rendimiento tab
+        // 6b. Settings: Rendimiento e IA tab
+        appState.settingsTab = .performance
+        try renderSnapshot(
+            SettingsContainerSheet(appState: appState),
+            size: CGSize(width: AppSpacing.settingsWidth, height: AppSpacing.settingsHeight),
+            to: outputDir.appendingPathComponent("06b-settings-performance.png")
+        )
+
+        // 7. Settings: General tab
         appState.settingsTab = .general
         try renderSnapshot(
             SettingsContainerSheet(appState: appState),
-            size: CGSize(width: 680, height: 560),
+            size: CGSize(width: AppSpacing.settingsWidth, height: AppSpacing.settingsHeight),
             to: outputDir.appendingPathComponent("07-settings-general.png")
         )
 

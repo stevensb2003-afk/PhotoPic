@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Screen 4: Clean two-section Settings & Device Manager modal sheet.
+/// Screen 4: Clean three-section Settings & Device Manager modal sheet.
 package struct SettingsContainerSheet: View {
     @Bindable var appState: AppState
 
@@ -10,19 +10,17 @@ package struct SettingsContainerSheet: View {
 
     package var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: AppSpacing.md) {
+            HStack(spacing: 18) {
                 Text("Configuración")
-                    .font(AppTypography.pageTitle)
+                    .font(Font.system(size: 18, weight: .semibold))
                     .foregroundStyle(AppColors.textPrimary)
 
-                Picker("Sección", selection: $appState.settingsTab) {
-                    ForEach(SettingsTab.allCases, id: \.self) { tab in
-                        Text(tab.title).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 320)
+                StudioSegmentedControl(
+                    items: SettingsTab.allCases.map {
+                        StudioSegmentedControl.Item(option: $0, title: $0.title)
+                    },
+                    selection: $appState.settingsTab
+                )
 
                 Spacer()
 
@@ -32,8 +30,8 @@ package struct SettingsContainerSheet: View {
                 .buttonStyle(StudioButtonStyle(.primaryLight, compact: true))
                 .keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, AppSpacing.xl)
-            .padding(.vertical, AppSpacing.md)
+            .padding(.horizontal, 22)
+            .frame(height: 58)
             .background(AppColors.panelSurface)
             .overlay(
                 Rectangle()
@@ -46,6 +44,8 @@ package struct SettingsContainerSheet: View {
                 switch appState.settingsTab {
                 case .devices:
                     DeviceManagerView(viewModel: appState.deviceManagerViewModel)
+                case .performance:
+                    PerformanceSettingsView(appState: appState)
                 case .general:
                     GeneralSettingsView(
                         appState: appState,

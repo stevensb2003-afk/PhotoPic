@@ -109,6 +109,7 @@ package struct GuidedSetupWizardView: View {
                 report: appState.hardwareAudit,
                 preferences: appState.performancePrefs,
                 compact: true,
+                embeddedInCard: true,
                 onSelectTier: { tier in appState.selectPerformanceTier(tier) },
                 onToggleAutoTag: { enabled in
                     var updated = appState.performancePrefs

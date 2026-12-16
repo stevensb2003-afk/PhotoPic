@@ -22,6 +22,27 @@ package enum DeviceBrandGuide: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    package var compactTitle: String {
+        switch self {
+        case .canonNikon: return "Canon / Nikon"
+        case .sonyFujifilm: return "Sony / Fuji"
+        case .iPhoneIOS: return "iPhone / iPad"
+        case .samsungAndroid: return "Samsung"
+        case .pixelMotorolaAndroid: return "Pixel / Moto"
+        case .xiaomiChineseAndroid: return "Xiaomi / OPPO"
+        }
+    }
+
+    /// Studio-first ordering so dedicated cameras appear first and all 6 tabs fit cleanly without clipping.
+    package static let displayOrder: [DeviceBrandGuide] = [
+        .canonNikon,
+        .sonyFujifilm,
+        .iPhoneIOS,
+        .samsungAndroid,
+        .pixelMotorolaAndroid,
+        .xiaomiChineseAndroid,
+    ]
+
     package var menuPathSummary: String {
         switch self {
         case .samsungAndroid:

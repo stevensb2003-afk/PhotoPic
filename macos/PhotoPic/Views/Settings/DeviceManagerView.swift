@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings Tab 1: Plug & Play USB device manager (live USB list + saved profiles + Android/iOS note).
+/// Settings Tab 1: Plug & Play USB device manager (live USB list + saved profiles + USB diagnostic validator).
 package struct DeviceManagerView: View {
     @Bindable var viewModel: DeviceManagerViewModel
 
@@ -10,52 +10,58 @@ package struct DeviceManagerView: View {
 
     package var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: AppSpacing.xl) {
+            VStack(alignment: .leading, spacing: 14) {
                 liveUsbSection
                 savedDevicesSection
                 ConnectionValidatorCard(viewModel: viewModel)
             }
-            .padding(AppSpacing.xl)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 18)
         }
     }
 
     private var liveUsbSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.md) {
-            HStack {
-                Text("Conectados ahora mismo por USB")
-                    .font(AppTypography.sectionTitle)
-                    .foregroundStyle(AppColors.textPrimary)
-                Spacer()
-                Text("\(viewModel.connectedDevices.count) activos")
-                    .font(AppTypography.monoCaption)
-                    .foregroundStyle(AppColors.textTertiary)
-            }
-
+        let count = viewModel.connectedDevices.count
+        return StudioSettingsSection("Conectados por USB") {
+            Text("\(count) \(count == 1 ? "activo" : "activos")")
+                .font(AppTypography.monoCaption)
+                .foregroundStyle(AppColors.textTertiary)
+        } content: {
             if viewModel.connectedDevices.isEmpty {
-                HStack(spacing: AppSpacing.md) {
-                    Image(systemName: "cable.connector.slash")
-                        .font(AppTypography.sectionTitle)
-                        .foregroundStyle(AppColors.textTertiary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Ningún dispositivo conectado en este momento")
-                            .font(AppTypography.bodyMedium)
-                            .foregroundStyle(AppColors.textPrimary)
-                        Text("Conectá una cámara DSLR/Mirrorless, un iPhone o un Android en modo PTP por USB.")
-                            .font(AppTypography.caption)
-                            .foregroundStyle(AppColors.textSecondary)
+                StudioSettingsCard {
+                    HStack(spacing: AppSpacing.md) {
+                        Image(systemName: "cable.connector.slash")
+                            .font(Font.system(size: 14, weight: .medium))
+                            .foregroundStyle(AppColors.textTertiary)
+                            .frame(width: 30, height: 30)
+                            .background(AppColors.elevatedSurface)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(AppColors.borderSubtle, lineWidth: AppSpacing.hairline)
+                            )
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Ningún dispositivo conectado ahora mismo")
+                                .font(Font.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(AppColors.textPrimary)
+                            Text("Conectá una cámara DSLR/Mirrorless, iPhone o Android en modo PTP por cable USB.")
+                                .font(AppTypography.caption)
+                                .foregroundStyle(AppColors.textSecondary)
+                        }
+                        Spacer(minLength: 0)
                     }
+                    .padding(.horizontal, AppSpacing.lg)
+                    .padding(.vertical, 11)
                 }
-                .padding(AppSpacing.md)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AppColors.panelSurface)
-                .clipShape(RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous)
-                        .stroke(AppColors.borderSubtle, lineWidth: AppSpacing.hairline)
-                )
             } else {
-                ForEach(viewModel.connectedDevices) { device in
-                    liveUsbRow(device)
+                StudioSettingsCard {
+                    ForEach(Array(viewModel.connectedDevices.enumerated()), id: \.element.id) { index, device in
+                        if index > 0 {
+                            StudioSettingsDivider()
+                        }
+                        liveUsbRow(device)
+                    }
                 }
             }
         }
@@ -64,11 +70,15 @@ package struct DeviceManagerView: View {
     private func liveUsbRow(_ device: ConnectedDeviceState) -> some View {
         HStack(spacing: AppSpacing.md) {
             Image(systemName: device.category.sfSymbolName)
-                .font(AppTypography.sectionTitle)
+                .font(Font.system(size: 15, weight: .medium))
                 .foregroundStyle(device.status.isLiveSessionOpen ? AppColors.approveGreen : AppColors.textSecondary)
-                .frame(width: 30, height: 30)
+                .frame(width: 32, height: 32)
                 .background(AppColors.elevatedSurface)
-                .clipShape(RoundedRectangle(cornerRadius: AppRadius.sm, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous)
+                        .stroke(AppColors.borderSubtle, lineWidth: AppSpacing.hairline)
+                )
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: AppSpacing.xs) {
@@ -81,12 +91,12 @@ package struct DeviceManagerView: View {
                             .foregroundStyle(AppColors.textTertiary)
                     }
                 }
-                Text("\(device.category.displayTitle) — \(device.status.label)")
+                Text("\(device.category.displayTitle) · \(device.status.label)")
                     .font(AppTypography.caption)
                     .foregroundStyle(AppColors.textSecondary)
             }
 
-            Spacer()
+            Spacer(minLength: AppSpacing.md)
 
             if device.status == .busyByMacOS {
                 Button("Liberar macOS") {
@@ -119,52 +129,44 @@ package struct DeviceManagerView: View {
                 .buttonStyle(StudioButtonStyle(.primaryLight, compact: true))
             }
         }
-        .padding(AppSpacing.md)
-        .background(AppColors.panelSurface)
-        .clipShape(RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous)
-                .stroke(AppColors.borderSubtle, lineWidth: AppSpacing.hairline)
-        )
+        .padding(.horizontal, AppSpacing.lg)
+        .padding(.vertical, 11)
     }
 
     private var savedDevicesSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.md) {
-            HStack {
-                Text("Mis Dispositivos Guardados")
-                    .font(AppTypography.sectionTitle)
-                    .foregroundStyle(AppColors.textPrimary)
-                Spacer()
-                Text("\(viewModel.savedDevices.count) guardados")
-                    .font(AppTypography.monoCaption)
-                    .foregroundStyle(AppColors.textTertiary)
-            }
-
+        let count = viewModel.savedDevices.count
+        return StudioSettingsSection("Dispositivos guardados") {
+            Text("\(count) \(count == 1 ? "guardado" : "guardados")")
+                .font(AppTypography.monoCaption)
+                .foregroundStyle(AppColors.textTertiary)
+        } content: {
             if viewModel.savedDevices.isEmpty {
-                Text("Cuando conectes y guardes una cámara o teléfono por primera vez, aparecerá aquí con su alias y preferencias automáticas.")
-                    .font(AppTypography.caption)
-                    .foregroundStyle(AppColors.textSecondary)
-                    .padding(AppSpacing.md)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AppColors.panelSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous))
+                StudioSettingsCard {
+                    Text("Cuando conectes y guardes una cámara o teléfono por primera vez, aparecerá aquí con su alias y preferencias automáticas.")
+                        .font(AppTypography.caption)
+                        .foregroundStyle(AppColors.textSecondary)
+                        .padding(.horizontal, AppSpacing.lg)
+                        .padding(.vertical, 12)
+                }
             } else {
-                ForEach(viewModel.savedDevices) { saved in
-                    SavedDeviceRowView(
-                        device: saved,
-                        liveState: viewModel.liveState(for: saved),
-                        aliasDraft: Binding(
-                            get: { viewModel.aliasBinding(for: saved) },
-                            set: { viewModel.setAliasDraft($0, for: saved.fingerprint) }
-                        ),
-                        onCommitAlias: { viewModel.commitAlias(for: saved.fingerprint) },
-                        onToggleAutoConnect: { viewModel.setAutoConnect(fingerprint: saved.fingerprint, enabled: $0) },
-                        onToggleKeepOriginals: { viewModel.setKeepOriginals(fingerprint: saved.fingerprint, enabled: $0) },
-                        onToggleAllowJpg: { viewModel.setAllowJpgWhenNoRaw(fingerprint: saved.fingerprint, enabled: $0) },
-                        onReleaseMacOSLock: { viewModel.releaseMacOSLock(for: saved.fingerprint) },
-                        onRetryConnection: { viewModel.connect(fingerprint: saved.fingerprint) },
-                        onForget: { viewModel.forget(fingerprint: saved.fingerprint) }
-                    )
+                VStack(spacing: AppSpacing.sm) {
+                    ForEach(viewModel.savedDevices) { saved in
+                        SavedDeviceRowView(
+                            device: saved,
+                            liveState: viewModel.liveState(for: saved),
+                            aliasDraft: Binding(
+                                get: { viewModel.aliasBinding(for: saved) },
+                                set: { viewModel.setAliasDraft($0, for: saved.fingerprint) }
+                            ),
+                            onCommitAlias: { viewModel.commitAlias(for: saved.fingerprint) },
+                            onToggleAutoConnect: { viewModel.setAutoConnect(fingerprint: saved.fingerprint, enabled: $0) },
+                            onToggleKeepOriginals: { viewModel.setKeepOriginals(fingerprint: saved.fingerprint, enabled: $0) },
+                            onToggleAllowJpg: { viewModel.setAllowJpgWhenNoRaw(fingerprint: saved.fingerprint, enabled: $0) },
+                            onReleaseMacOSLock: { viewModel.releaseMacOSLock(for: saved.fingerprint) },
+                            onRetryConnection: { viewModel.connect(fingerprint: saved.fingerprint) },
+                            onForget: { viewModel.forget(fingerprint: saved.fingerprint) }
+                        )
+                    }
                 }
             }
         }

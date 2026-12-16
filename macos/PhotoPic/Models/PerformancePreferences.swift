@@ -37,6 +37,25 @@ package enum PerformanceTier: String, Codable, CaseIterable, Sendable, Identifia
         case .lightweightNoAI: return "Sin IA"
         }
     }
+
+    package var compactTitle: String {
+        switch self {
+        case .fullAI: return "Estudio Completo"
+        case .balancedAI: return "Equilibrado"
+        case .lightweightNoAI: return "Modo Ligero"
+        }
+    }
+
+    package var compactSubtitle: String {
+        switch self {
+        case .fullAI:
+            return "RAW en GPU + conteo de personas, rostros, parpadeo y poses de 19 puntos."
+        case .balancedAI:
+            return "RAW en GPU + detección ligera de rostros y ojos, sin esqueleto corporal."
+        case .lightweightNoAI:
+            return "Solo tethering y revelado RAW sin IA en segundo plano para máxima fluidez."
+        }
+    }
 }
 
 /// Snapshot of physical host hardware capabilities inspected at startup.
